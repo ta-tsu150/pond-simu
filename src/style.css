@@ -1,14 +1,12 @@
-/* 池の色はまだ仮。段階1で池を描くときに決め直す */
 :root {
-  --water-deep: #123c4a;
-  --water-shallow: #2a6f7a;
   --text: #e8f3f1;
   --text-muted: #a9c7c4;
 
   font-family: system-ui, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif;
   line-height: 1.6;
   color: var(--text);
-  background: var(--water-deep);
+  /* 池が描かれるまでの一瞬に見える色。水面の深いところと同じ */
+  background: #123c4a;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -22,9 +20,15 @@ html,
 body {
   margin: 0;
   height: 100%;
+  overflow: hidden;
+  /* 引っぱって更新・端で跳ねる動きを止める。池の上の操作はすべてエサやり */
+  overscroll-behavior: none;
 }
 
-#app {
-  /* スマホのアドレスバーの出入りで高さが変わっても、スクロールせずに画面に収める */
-  min-height: 100dvh;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
 }

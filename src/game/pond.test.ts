@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest'
+import { MAX_BEND, SPINE_POINTS } from './fish'
+import { angleDifference, distance } from './geometry'
+import { STEP_SECONDS } from './loop'
+import { createPond, dropFood, koiLength, MAX_PELLETS, PELLET_LIFE, resizePond, stepPond, type Pond } from './pond'
+import { createRandom, type Random } from './random'
+
+function run(pond: Pond, random: Random, seconds: number, each?: () => void): void {
+  const steps = Math.round(seconds / STEP_SECONDS)
+  for (let i = 0; i < steps; i++) {
+    stepPond(pond, random, STEP_SECONDS)
+    each?.()
+  }
+}
+
+describe('createPond', () => {
+  it('鯉3匹を池の中に置く', () => {
+    const pond = createPond({ width: 375, height: 812, random: createRandom(1) })
+    expect(pond.fish).toHaveLength(3)
+    for (const fish of pond.fish) {
+      expect(fish.x).toBeGreaterThanOrEqual(0)
+      expect(fish.x).toBeLessThanOrEqual(375)
+      expect(fish.spine).toHaveLength(SPINE_POINTS)
+    }
+  })
+
+  it('鯉の大きさは画面の短い辺に合わせ、極端な画面でも上限と下限に収まる', () => {
+    expect(koiLength(375, 812)).toBeCloseTo(90)
+    expect(koiLength(200, 200)).toBe(70)
+    expect(koiLength(3000, 2000)).toBe(170)
+  })
+})
+
+describe('dropFood', () => {
+  it('エサと波紋ができる。池の外を押しても内側に落ちる', () => {
+    const pond = createPond({ width: 300, height: 300, random: createRandom(1) })
+    const pellet = dropFood(pond, 320, -5)
+    expect(pellet).toMatchObject({ x: 300, y: 0 })
+    expect(pond.pellets).toHaveLength(1)
+    expect(pond.ripples).toHaveLength(1)
+  })
+
+  it('浮いているエサが上限に達したら、それ以上は落ちない', () => {
+    const pond = createPond({ width: 300, height: 300, random: createRandom(1) })
+    for (let i = 0; i < MAX_PELLETS; i++) dropFood(pond, 150, 150)
+    expect(dropFood(pond, 150, 150)).toBeNull()
+    expect(pond.pellets).toHaveLength(MAX_PELLETS)
+  })
+})
+
+describe('stepPond', () => {
+  it('落としたエサに鯉が寄ってきて食べる', () => {
+    const random = createRandom(7)
+    const pond = createPond({ width: 375, height: 812, random })
+    dropFood(pond, 187, 406)
+    run(pond, random, 8)
+    expect(pond.pellets).toHaveLength(0)
+    expect(pond.fish.reduce((sum, fish) => sum + fish.eaten, 0)).toBe(1)
+  })
+
+  it('1粒を2匹が食べることはない', () => {
+    for (let seed = 0; seed < 10; seed++) {
+      const random = createRandom(seed)
+      const pond = createPond({ width: 400, height: 400, random })
+      dropFood(pond, 200, 200)
+      run(pond, random, 10)
+      expect(pond.fish.reduce((sum, fish) => sum + fish.eaten, 0)).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it('いくつか落とすと、複数の鯉がそれぞれ食べに来る', () => {
+    const random = createRandom(3)
+    const pond = createPond({ width: 1280, height: 800, random })
+    for (const [x, y] of [[300, 200], [900, 600], [640, 400], [200, 650], [1000, 150]] as const) dropFood(pond, x, y)
+    run(pond, random, 20)
+    expect(pond.pellets).toHaveLength(0)
+    expect(pond.fish.filter((fish) => fish.eaten > 0).length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('同じシードなら同じ動きになる', () => {
+    const a = createPond({ width: 375, height: 812, random: createRandom(9) })
+    const b = createPond({ width: 375, height: 812, random: createRandom(9) })
+    const randomA = createRandom(10)
+    const randomB = createRandom(10)
+    dropFood(a, 100, 100)
+    dropFood(b, 100, 100)
+    run(a, randomA, 5)
+    run(b, randomB, 5)
+    expect(a.fish.map((fish) => [fish.x, fish.y])).toEqual(b.fish.map((fish) => [fish.x, fish.y]))
+  })
+
+  it('鯉は岸に張りつかず、ほとんどの時間を池の内側で泳ぐ', () => {
+    const random = createRandom(5)
+    const pond = createPond({ width: 375, height: 812, random })
+    let samples = 0
+    let nearEdge = 0
+    run(pond, random, 120, () => {
+      for (const fish of pond.fish) {
+        samples += 1
+        const edge = Math.min(fish.x, fish.y, pond.width - fish.x, pond.height - fish.y)
+        if (edge < fish.length * 0.15) nearEdge += 1
+      }
+    })
+    expect(nearEdge / samples).toBeLessThan(0.05)
+  })
+
+  it('体は背骨の間隔を保ったまま、頭についていく', () => {
+    const random = createRandom(11)
+    const pond = createPond({ width: 375, height: 812, random })
+    run(pond, random, 10)
+    for (const fish of pond.fish) {
+      const segment = fish.length / (SPINE_POINTS - 1)
+      for (let i = 1; i < fish.spine.length; i++) {
+        const ahead = fish.spine[i - 1]
+        const point = fish.spine[i]
+        if (!ahead || !point) throw new Error('spine is short')
+        expect(distance(ahead, point)).toBeCloseTo(segment, 5)
+      }
+    }
+  })
+
+  it('急に向きを変えても、体は輪のように丸まらない', () => {
+    const random = createRandom(4)
+    const pond = createPond({ width: 375, height: 812, random })
+    let sharpest = 0
+    // エサを何度も落として、急な方向転換をさせる
+    run(pond, random, 30, () => {
+      if (Math.round(pond.time * 120) % 180 === 0) dropFood(pond, random() * 375, random() * 812)
+      for (const fish of pond.fish) {
+        let previous = fish.heading + Math.PI
+        for (let i = 1; i < fish.spine.length; i++) {
+          const ahead = fish.spine[i - 1]
+          const point = fish.spine[i]
+          if (!ahead || !point) throw new Error('spine is short')
+          const direction = Math.atan2(point.y - ahead.y, point.x - ahead.x)
+          sharpest = Math.max(sharpest, Math.abs(angleDifference(previous, direction)))
+          previous = direction
+        }
+      }
+    })
+    expect(sharpest).toBeLessThanOrEqual(MAX_BEND + 1e-9)
+  })
+
+  it('食べられなかったエサは、時間がたつと消える', () => {
+    const random = createRandom(1)
+    const pond = createPond({ width: 375, height: 812, random, koiCount: 0 })
+    dropFood(pond, 100, 100)
+    run(pond, random, PELLET_LIFE + 1)
+    expect(pond.pellets).toHaveLength(0)
+    expect(pond.ripples).toHaveLength(0)
+  })
+})
+
+describe('resizePond', () => {
+  it('画面が小さくなったら、外に出た魚とエサを内側に寄せる', () => {
+    const random = createRandom(2)
+    const pond = createPond({ width: 1280, height: 800, random })
+    dropFood(pond, 1200, 700)
+    resizePond(pond, 375, 812)
+    for (const fish of pond.fish) expect(fish.x).toBeLessThanOrEqual(375)
+    expect(pond.pellets[0]?.x).toBe(375)
+  })
+})
