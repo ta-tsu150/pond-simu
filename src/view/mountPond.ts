@@ -1,24 +1,44 @@
+import { daylightAt, daylightMinute, mixDaylight, type Daylight } from '../game/daylight'
 import { startLoop } from '../game/loop'
-import { createPond, dropFood, resizePond, stepPond } from '../game/pond'
+import { createPond, dropFood, resizePond, stepPond, takeEvents } from '../game/pond'
 import { createRandom } from '../game/random'
+import { RAMP_SECONDS, rainStrength, startWeather, windAt } from '../game/weather'
 import { createWaterBackground, drawPond } from '../render/drawPond'
+import { createSound } from './sound'
 
 /** Canvas の解像度は devicePixelRatio に合わせるが、2 まで。3 の端末で描く量が倍以上になるのを避ける */
 const MAX_PIXEL_RATIO = 2
 
+export interface PondControl {
+  setMuted(muted: boolean): void
+  /** 止めて、つないだものをすべて外す */
+  stop(): void
+}
+
 /**
- * 池を Canvas につなぐ：大きさの追従、タップ・クリック・キーでのエサやり、ループの開始。
- * 戻り値を呼ぶと止まる。
+ * 池を Canvas につなぐ：大きさの追従、タップ・クリック・キーでのエサやり、音、ループの開始。
  */
-export function mountPond(canvas: HTMLCanvasElement, onFeed: () => void): () => void {
+export function mountPond(canvas: HTMLCanvasElement, options: { muted: boolean; onFeed: () => void }): PondControl {
   const ctx = canvas.getContext('2d')
-  if (!ctx) return () => {}
+  if (!ctx) return { setMuted: () => {}, stop: () => {} }
+  const sound = createSound(options.muted)
 
   const random = createRandom(randomSeed())
   const size = canvas.getBoundingClientRect()
   const pond = createPond({ width: Math.max(1, size.width), height: Math.max(1, size.height), random })
   let pixelRatio = 1
   let background = createWaterBackground(pond.width, pond.height, pixelRatio)
+
+  // 見た目を確かめるための切り替え。?weather=rain や ?weather=wind で雨・風をすぐ呼び、?hour=19.5 で時刻を決める
+  const params = new URLSearchParams(window.location.search)
+  const weather = params.get('weather')
+  if (weather === 'rain' || weather === 'wind') {
+    // 強まるのを待たずに、はじめから本降り（強い風）にする
+    startWeather(pond.weather, weather, random)
+    pond.weather.time = RAMP_SECONDS
+  }
+  const hourParam = Number(params.get('hour'))
+  const daylight = createDaylightWatch(params.has('hour') && Number.isFinite(hourParam) ? hourParam : null)
 
   const resize = () => {
     const { width, height } = canvas.getBoundingClientRect()
@@ -34,8 +54,12 @@ export function mountPond(canvas: HTMLCanvasElement, onFeed: () => void): () => 
   resize()
 
   const feedAt = (x: number, y: number) => {
-    if (dropFood(pond, x, y)) onFeed()
+    // ブラウザは、人が触れたときにしか音を出させない。エサをやるタップで音を出せるようにする
+    sound.unlock()
+    if (dropFood(pond, x, y)) options.onFeed()
   }
+  const onVisibilityChange = () => sound.setHidden(document.hidden)
+  document.addEventListener('visibilitychange', onVisibilityChange)
   const onPointerDown = (event: PointerEvent) => {
     if (!event.isPrimary) return
     const box = canvas.getBoundingClientRect()
@@ -56,15 +80,60 @@ export function mountPond(canvas: HTMLCanvasElement, onFeed: () => void): () => 
     (seconds) => stepPond(pond, random, seconds),
     () => {
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
-      drawPond(ctx, pond, background, { reduceMotion: reduceMotion.matches, pixelRatio, lite: pace(performance.now()) })
+      const now = performance.now()
+      for (const event of takeEvents(pond)) sound.play(event, pond.width)
+      const wind = windAt(pond.weather, pond.time, 1)
+      sound.setWeather(rainStrength(pond.weather), Math.min(1, Math.hypot(wind.x, wind.y) / 0.4))
+      drawPond(ctx, pond, background, { reduceMotion: reduceMotion.matches, pixelRatio, lite: pace(now), daylight: daylight(now) })
     },
   )
 
-  return () => {
-    stopLoop()
-    observer.disconnect()
-    canvas.removeEventListener('pointerdown', onPointerDown)
-    canvas.removeEventListener('keydown', onKeyDown)
+  return {
+    setMuted: (muted) => sound.setMuted(muted),
+    stop: () => {
+      stopLoop()
+      observer.disconnect()
+      canvas.removeEventListener('pointerdown', onPointerDown)
+      canvas.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      sound.dispose()
+    },
+  }
+}
+
+/** 時間帯の光が次の5分の光へ移るのにかける時間。ゆっくり移して、変わった瞬間に気づかないようにする */
+const DAYLIGHT_FADE_MS = 20_000
+
+/**
+ * 時計を見て、時間帯の光を返す。光が変わるのは5分ごとで、変わるときは20秒かけて移る。
+ * 時計を読むのは1秒に1回だけ。fixedHour を渡すと、その時刻のまま止める
+ */
+function createDaylightWatch(fixedHour: number | null): (now: number) => Daylight {
+  let minute = -1
+  let checkedAt = -Infinity
+  let from: Daylight = daylightAt(0)
+  let to: Daylight = from
+  let shown: Daylight = from
+  let changedAt = -Infinity
+  return (now) => {
+    if (now - checkedAt >= 1000) {
+      checkedAt = now
+      const clock = new Date()
+      const next =
+        fixedHour === null
+          ? daylightMinute(clock.getHours(), clock.getMinutes())
+          : daylightMinute(Math.floor(fixedHour), (fixedHour % 1) * 60)
+      if (next !== minute) {
+        // 最初の1回は、移らずにすぐその光にする
+        from = minute < 0 ? daylightAt(next) : shown
+        to = daylightAt(next)
+        changedAt = now
+        minute = next
+      }
+    }
+    const t = Math.min(1, (now - changedAt) / DAYLIGHT_FADE_MS)
+    shown = mixDaylight(from, to, t * t * (3 - 2 * t))
+    return shown
   }
 }
 

@@ -61,6 +61,23 @@ export interface Pellet {
   rest: PadRest | null
 }
 
+/** 食べられなかったエサは、この秒数で沈んで消える */
+export const PELLET_LIFE = 30
+/** エサが水を吸いはじめるまでの秒数と、沈みはじめるまでの秒数 */
+const SOAK_START = 8
+const SINK_START = 18
+
+/** エサの深さ。0 が水面、1 で底に着いて見えなくなる。水を吸って重くなるほど速く沈む */
+export function pelletDepth(pellet: Pellet): number {
+  const t = clamp((pellet.age - SINK_START) / (PELLET_LIFE - SINK_START), 0, 1)
+  return t * t
+}
+
+/** エサがどれだけ水を吸ったか（0〜1）。吸うほど色が濃くなる */
+export function pelletSoak(pellet: Pellet): number {
+  return clamp((pellet.age - SOAK_START) / (SINK_START - SOAK_START), 0, 1)
+}
+
 /** 葉の上のエサ。位置と速さは葉といっしょに回る座標（葉の中心が原点）で持つ */
 export interface PadRest {
   padId: number
@@ -220,11 +237,14 @@ function swingTailFin(fish: Fish, seconds: number): void {
   fish.tailFin = clamp(fish.tailFin + fish.tailFinSpeed * seconds, -0.7, 0.7)
 }
 
-/** 深さを変える。エサを追うときは水面へ上がり、ふだんはときどき気ままに深さを変える */
+/** 深さを変える。エサを追うときはエサの深さ（ふつうは水面）へ上がり、ふだんはときどき気ままに深さを変える */
 function dive(fish: Fish, target: Pellet | undefined, random: Random, seconds: number): void {
   if (random() < seconds / 7) fish.depthGoal = between(random, 0.3, 0.95)
   let want = fish.depthGoal
-  if (target) want = distance(fish, target) < fish.length * 2.5 ? 0 : Math.min(want, 0.3)
+  if (target) {
+    const food = target.rest ? 0 : pelletDepth(target)
+    want = distance(fish, target) < fish.length * 2.5 ? food : Math.min(want, Math.max(0.3, food))
+  }
   else if (fish.gulp > 0) want = 0
   const rate = (want < fish.depth ? 0.8 : 0.25) * seconds
   fish.depth = clamp(fish.depth + clamp(want - fish.depth, -rate, rate), 0, 1)
@@ -233,11 +253,13 @@ function dive(fish: Fish, target: Pellet | undefined, random: Random, seconds: n
 /** 口の開け閉めと、エサを吸い込んで食べるところ */
 function feed(fish: Fish, target: Pellet | undefined, seconds: number): Pellet | null {
   const gap = target ? distance(fish, target) : Infinity
+  // エサと同じくらいの深さにいるか。沈みかけのエサは、水の中で食べる
+  const level = target ? Math.abs(fish.depth - (target.rest ? 0 : pelletDepth(target))) < 0.25 : false
   let wantMouth = 0
-  if (target?.rest && gap < fish.length * MOUTH_REACH && fish.depth < 0.25) {
+  if (target?.rest && gap < fish.length * MOUTH_REACH && level) {
     // 葉の上のエサには口が届かない。葉の裏をぱくぱくつついて、揺らして落とそうとする
     wantMouth = 0.35 + 0.35 * Math.sin(fish.swimPhase * 2.5)
-  } else if (target && gap < fish.length * MOUTH_REACH && fish.depth < 0.25) {
+  } else if (target && gap < fish.length * MOUTH_REACH && level) {
     wantMouth = 1
   } else if (fish.gulp > 0) {
     // 食べたあと、もぐもぐと2回ほど小さく口を動かす

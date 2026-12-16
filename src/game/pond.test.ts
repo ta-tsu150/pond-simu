@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { jointLimit, MAX_BEND, SPINE_POINTS, type Fish } from './fish'
 import { angleDifference, distance } from './geometry'
 import { STEP_SECONDS } from './loop'
-import { createPond, dropFood, koiLength, MAX_PELLETS, PELLET_LIFE, resizePond, stepPond, type Pond } from './pond'
+import { createPond, dropFood, koiLength, MAX_PELLETS, PELLET_LIFE, pelletDepth, pelletSoak, resizePond, stepPond, takeEvents, type Pond } from './pond'
 import { createRandom, type Random } from './random'
 
 function run(pond: Pond, random: Random, seconds: number, each?: () => void): void {
@@ -213,6 +213,60 @@ describe('stepPond', () => {
     run(pond, random, PELLET_LIFE + 1)
     expect(pond.pellets).toHaveLength(0)
     expect(pond.ripples).toHaveLength(0)
+  })
+
+  it('食べられなかったエサは、水を吸ってから、だんだん速く沈んでいく', () => {
+    const at = (age: number) => ({ id: 1, x: 0, y: 0, age, rest: null })
+    expect(pelletSoak(at(0))).toBe(0)
+    expect(pelletDepth(at(10))).toBe(0)
+    expect(pelletSoak(at(18))).toBe(1)
+    const depths = [18, 21, 24, 27, 30].map((age) => pelletDepth(at(age)))
+    for (let i = 1; i < depths.length; i++) {
+      const before = depths[i - 1] ?? 0
+      const now = depths[i] ?? 0
+      expect(now).toBeGreaterThan(before)
+      if (i > 1) expect(now - before).toBeGreaterThan(before - (depths[i - 2] ?? 0))
+    }
+    expect(depths.at(-1)).toBe(1)
+  })
+
+  it('沈みかけのエサは、鯉がその深さまで追っていって水の中で食べる', () => {
+    const random = createRandom(3)
+    const pond = createPond({ width: 375, height: 812, random, floaters: false })
+    const pellet = dropFood(pond, 187, 406)
+    if (!pellet) throw new Error('no pellet')
+    pellet.age = 22
+    let depthWhenEaten = -1
+    let foodDepth = -1
+    run(pond, random, 8, () => {
+      if (pond.pellets.includes(pellet)) foodDepth = pelletDepth(pellet)
+      const eater = pond.fish.find((fish) => fish.gulp > 0.99)
+      if (eater && depthWhenEaten < 0) depthWhenEaten = eater.depth
+    })
+    expect(pond.pellets).not.toContain(pellet)
+    expect(foodDepth).toBeGreaterThan(0.1)
+    expect(Math.abs(depthWhenEaten - foodDepth)).toBeLessThan(0.25)
+  })
+})
+
+describe('音のきっかけ', () => {
+  it('エサが水に落ちる・鯉が食べるたびにイベントが出て、取り出すと空になる', () => {
+    const random = createRandom(1)
+    const pond = createPond({ width: 375, height: 812, random, floaters: false })
+    dropFood(pond, 187, 406)
+    expect(takeEvents(pond).map((event) => event.kind)).toEqual(['drop'])
+    run(pond, random, 10)
+    expect(takeEvents(pond).map((event) => event.kind)).toEqual(['eat'])
+    expect(takeEvents(pond)).toHaveLength(0)
+  })
+
+  it('誰も取り出さなくても、イベントは溜まりすぎない', () => {
+    const pond = createPond({ width: 375, height: 812, random: createRandom(1), floaters: false })
+    for (let i = 0; i < 100; i++) {
+      dropFood(pond, 100, 100)
+      pond.pellets = []
+    }
+    expect(pond.events.length).toBeLessThanOrEqual(32)
   })
 })
 

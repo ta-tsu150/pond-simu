@@ -154,7 +154,14 @@ function restOf(pad: LilyPad, time: number): { x: number; y: number } {
  * 水面近くの魚が下をくぐったり、そばで食べたりすると押されて動き、ばねのようにゆっくり戻る。
  * どの力も速さを少しずつ変えるだけにして、葉がカクッと動き出さないようにする
  */
-export function stepLilyPads(pads: LilyPad[], fish: Fish[], time: number, seconds: number): void {
+/** 風の速さ（px/秒）。なければ無風 */
+export interface Wind {
+  x: number
+  y: number
+}
+const STILL: Wind = { x: 0, y: 0 }
+
+export function stepLilyPads(pads: LilyPad[], fish: Fish[], time: number, seconds: number, wind: Wind = STILL): void {
   const share = kickShare(seconds)
   for (const pad of pads) {
     let torque = 0
@@ -185,9 +192,9 @@ export function stepLilyPads(pads: LilyPad[], fish: Fish[], time: number, second
     pad.kickTurn -= takeTurn
 
     const rest = restOf(pad, time)
-    // ゆるいばねと、水の抵抗
-    pad.vx += ((rest.x - pad.x) * 2.2 - pad.vx * 2) * seconds
-    pad.vy += ((rest.y - pad.y) * 2.2 - pad.vy * 2) * seconds
+    // ゆるいばねと、水の抵抗。風が吹くと、茎につながったまま風下へ少し流される
+    pad.vx += ((rest.x - pad.x) * 2.2 - pad.vx * 2 + wind.x * 0.6) * seconds
+    pad.vy += ((rest.y - pad.y) * 2.2 - pad.vy * 2 + wind.y * 0.6) * seconds
     pad.x += pad.vx * seconds
     pad.y += pad.vy * seconds
     pad.turn += (pad.spin - pad.turn) * Math.min(1, seconds * 0.8)
@@ -205,7 +212,7 @@ export function settleLilyPads(pads: LilyPad[], time: number): void {
 }
 
 /** 落ち葉は流れにまかせて漂い、岸で向きを変える。水面近くを泳ぐ魚が近くを通ると押しのけられる */
-export function stepLeaves(leaves: Leaf[], fish: Fish[], width: number, height: number, seconds: number): void {
+export function stepLeaves(leaves: Leaf[], fish: Fish[], width: number, height: number, seconds: number, wind: Wind = STILL): void {
   const share = kickShare(seconds)
   for (const leaf of leaves) {
     for (const one of fish) {
@@ -233,10 +240,16 @@ export function stepLeaves(leaves: Leaf[], fish: Fish[], width: number, height: 
     if (leaf.y < margin) leaf.driftY = Math.abs(leaf.driftY)
     if (leaf.y > height - margin) leaf.driftY = -Math.abs(leaf.driftY)
 
+    // 風に流される。岸の手前まで来たら、それ以上は岸へ押しつけない（画面の外へはみ出さない）
+    const towardX = wind.x > 0 ? width - margin - leaf.x : leaf.x - margin
+    const towardY = wind.y > 0 ? height - margin - leaf.y : leaf.y - margin
+    const blownX = wind.x * clamp(towardX / margin, 0, 1)
+    const blownY = wind.y * clamp(towardY / margin, 0, 1)
+
     // 押されたぶんは水の抵抗でだんだん弱まり、もとの流れに戻る
     const settle = Math.min(1, seconds * 0.6)
-    leaf.vx += (leaf.driftX - leaf.vx) * settle
-    leaf.vy += (leaf.driftY - leaf.vy) * settle
+    leaf.vx += (leaf.driftX + blownX - leaf.vx) * settle
+    leaf.vy += (leaf.driftY + blownY - leaf.vy) * settle
     leaf.x = clamp(leaf.x + leaf.vx * seconds, 0, width)
     leaf.y = clamp(leaf.y + leaf.vy * seconds, 0, height)
     leaf.angle += leaf.spin * seconds

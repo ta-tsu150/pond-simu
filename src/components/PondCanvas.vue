@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, useTemplateRef } from 'vue'
-import { mountPond } from '../view/mountPond'
+import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
+import { mountPond, type PondControl } from '../view/mountPond'
 
+const props = defineProps<{ muted: boolean }>()
 const emit = defineEmits<{ feed: [] }>()
 
 const canvas = useTemplateRef<HTMLCanvasElement>('canvas')
-let unmount: (() => void) | null = null
+let control: PondControl | null = null
 
-// 池の中身は Vue の外（src/game・src/render）で動かす。ここは Canvas を渡して、エサやりを知らせるだけ
+// 池の中身は Vue の外（src/game・src/render・src/view）で動かす。ここは Canvas を渡して、エサやりと音の切り替えをつなぐだけ
 onMounted(() => {
-  if (canvas.value) unmount = mountPond(canvas.value, () => emit('feed'))
+  if (canvas.value) control = mountPond(canvas.value, { muted: props.muted, onFeed: () => emit('feed') })
 })
-onBeforeUnmount(() => unmount?.())
+watch(
+  () => props.muted,
+  (muted) => control?.setMuted(muted),
+)
+onBeforeUnmount(() => control?.stop())
 </script>
 
 <template>

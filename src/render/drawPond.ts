@@ -1,5 +1,8 @@
-import { PELLET_LIFE, type Pond, type Ripple } from '../game/pond'
+import type { Daylight } from '../game/daylight'
+import type { Pellet } from '../game/fish'
+import { pelletDepth, pelletSoak, type Pond, type Ripple } from '../game/pond'
 import { between, createRandom } from '../game/random'
+import { rainStrength, windAt } from '../game/weather'
 import { drawFishInWater, drawFishShadow } from './drawFish'
 import { drawBubble, drawFloaterShadows, drawLeaf, drawLilyPad } from './drawFloaters'
 
@@ -13,6 +16,8 @@ export interface DrawOptions {
    * 姿のゆらぎ・水草・手前の粒・光の2枚目を省く
    */
   lite: boolean
+  /** 時間帯の光（view が時計から決める） */
+  daylight: Daylight
 }
 
 /**
@@ -73,25 +78,37 @@ export function drawPond(ctx: CanvasRenderingContext2D, pond: Pond, background: 
   const time = options.reduceMotion ? 0 : pond.time
 
   if (!options.lite) drawWeeds(ctx, pond, time)
-  drawCaustics(ctx, pond, time, options.lite)
+  // 曇り（雨）の日と、朝夕・夜は、水底の光が弱い
+  const rain = rainStrength(pond.weather)
+  const causticLight = options.daylight.caustics * (1 - rain * 0.65)
+  if (causticLight > 0.03) drawCaustics(ctx, pond, time, options.lite, causticLight)
 
   drawFloaterShadows(ctx, pond.pads, pond.leaves)
-  // 水面に浮くエサの影
-  ctx.fillStyle = 'rgba(4, 20, 26, 0.22)'
+  // エサの影。沈むほど、エサの真下へ寄って薄くなる
   for (const pellet of pond.pellets) {
     // 葉の上のエサの影は、底ではなく葉の上に落ちる（下で描く）
     if (pellet.rest) continue
+    const depth = pelletDepth(pellet)
+    ctx.fillStyle = `rgba(4, 20, 26, ${0.22 * (1 - depth)})`
     ctx.beginPath()
-    ctx.arc(pellet.x + 7, pellet.y + 11, 3, 0, Math.PI * 2)
+    ctx.arc(pellet.x + 7 * (1 - depth * 0.8), pellet.y + 11 * (1 - depth * 0.8), 3 * (1 - depth * 0.4), 0, Math.PI * 2)
     ctx.fill()
   }
   for (const fish of pond.fish) drawFishShadow(ctx, fish)
 
   drawSpecks(ctx, pond, time, 0)
-  // 深い魚から描いて、水面に近い魚が上に重なるようにする
-  const fishByDepth = [...pond.fish].sort((a, b) => b.depth - a.depth)
+  // 水の中にあるもの（魚と、沈みかけのエサ）を深いほうから描いて、水面に近いものが上に重なるようにする
   const wobble = !options.reduceMotion && !options.lite
-  for (const fish of fishByDepth) drawFishInWater(ctx, fish, { pixelRatio: options.pixelRatio, time, wobble })
+  const underwater: { depth: number; draw: () => void }[] = pond.fish.map((fish) => ({
+    depth: fish.depth,
+    draw: () => drawFishInWater(ctx, fish, { pixelRatio: options.pixelRatio, time, wobble }),
+  }))
+  for (const pellet of pond.pellets) {
+    const depth = pellet.rest ? 0 : pelletDepth(pellet)
+    if (depth > 0.02) underwater.push({ depth, draw: () => drawPellet(ctx, pellet, depth) })
+  }
+  underwater.sort((a, b) => b.depth - a.depth)
+  for (const item of underwater) item.draw()
   if (!options.lite) drawSpecks(ctx, pond, time, 1)
 
   // 水面に浮くもの。魚はこの下をくぐる
@@ -99,29 +116,147 @@ export function drawPond(ctx: CanvasRenderingContext2D, pond: Pond, background: 
   for (const leaf of pond.leaves) drawLeaf(ctx, leaf)
 
   for (const pellet of pond.pellets) {
-    // 沈みはじめたら薄くなる
-    const fade = Math.min(1, (PELLET_LIFE - pellet.age) / 3)
-    ctx.globalAlpha = fade
     if (pellet.rest) {
       ctx.fillStyle = 'rgba(10, 30, 10, 0.35)'
       ctx.beginPath()
       ctx.arc(pellet.x + 1.2, pellet.y + 1.8, 3.4, 0, Math.PI * 2)
       ctx.fill()
+      drawPellet(ctx, pellet, 0)
+    } else if (pelletDepth(pellet) <= 0.02) {
+      drawPellet(ctx, pellet, 0)
     }
-    ctx.fillStyle = '#9c6a34'
-    ctx.beginPath()
-    ctx.arc(pellet.x, pellet.y, 3.4, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = '#d6a466'
-    ctx.beginPath()
-    ctx.arc(pellet.x - 1, pellet.y - 1, 1.3, 0, Math.PI * 2)
-    ctx.fill()
   }
-  ctx.globalAlpha = 1
 
   for (const bubble of pond.bubbles) drawBubble(ctx, bubble)
   for (const ripple of pond.ripples) drawRipple(ctx, ripple, options)
   drawSurface(ctx, pond)
+  drawWindRuffle(ctx, pond, time, options.lite)
+  if (rain > 0) {
+    // 雨雲で、池全体が少し暗く、灰色がかる
+    ctx.fillStyle = `rgba(64, 74, 84, ${0.2 * rain})`
+    ctx.fillRect(0, 0, pond.width, pond.height)
+    if (!options.reduceMotion) drawRainStreaks(ctx, pond, pond.time, rain)
+  }
+  drawDaylight(ctx, pond, options.daylight)
+}
+
+/** 時間帯の光。池全体に色を掛け合わせる。昼（白）なら何もしない */
+function drawDaylight(ctx: CanvasRenderingContext2D, pond: Pond, daylight: Daylight): void {
+  const [r, g, b] = daylight.tint
+  const [gr, gg, gb, glow] = daylight.glow
+  if (r >= 254 && g >= 254 && b >= 254 && glow < 0.005) return
+  ctx.save()
+  ctx.globalCompositeOperation = 'multiply'
+  ctx.fillStyle = `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`
+  ctx.fillRect(0, 0, pond.width, pond.height)
+  if (glow >= 0.005) {
+    // 朝焼け・夕焼けの光。西（左上）の空から差すように、片側から濃くする
+    ctx.globalCompositeOperation = 'screen'
+    const light = ctx.createLinearGradient(0, 0, pond.width, pond.height)
+    light.addColorStop(0, `rgba(${Math.round(gr)}, ${Math.round(gg)}, ${Math.round(gb)}, ${glow * 1.5})`)
+    light.addColorStop(1, `rgba(${Math.round(gr)}, ${Math.round(gg)}, ${Math.round(gb)}, ${glow * 0.5})`)
+    ctx.fillStyle = light
+    ctx.fillRect(0, 0, pond.width, pond.height)
+  }
+  ctx.restore()
+}
+
+/**
+ * 降ってくる雨粒。水面より手前を、斜めに短い線で流れ落ちる。位置は時刻から決まるので、状態を持たない
+ */
+function drawRainStreaks(ctx: CanvasRenderingContext2D, pond: Pond, time: number, rain: number): void {
+  const count = Math.round(Math.min(90, (pond.width * pond.height) / 6000) * rain)
+  const wrapX = pond.width + 40
+  const wrapY = pond.height + 40
+  ctx.strokeStyle = 'rgba(230, 240, 245, 0.16)'
+  ctx.lineWidth = 1
+  ctx.lineCap = 'round'
+  ctx.beginPath()
+  for (let i = 0; i < count; i++) {
+    const fall = time * (420 + hash(i + 0.4) * 200)
+    const x = ((((hash(i + 0.15) * wrapX + fall * 0.18) % wrapX) + wrapX) % wrapX) - 20
+    const y = ((((hash(i + 0.65) * wrapY + fall) % wrapY) + wrapY) % wrapY) - 20
+    const length = 10 + hash(i + 0.85) * 10
+    ctx.moveTo(x, y)
+    ctx.lineTo(x - length * 0.18, y - length)
+  }
+  ctx.stroke()
+}
+
+/**
+ * 風が水面を渡るときの、細かいさざ波。風下へ流れながら、1つずつ伸びては消える。
+ * 位置は時刻から決まるので、状態を持たない。まとめて1回で描く（線を1本ずつ描くと重い）
+ */
+function drawWindRuffle(ctx: CanvasRenderingContext2D, pond: Pond, time: number, lite: boolean): void {
+  if (pond.weather.kind !== 'wind') return
+  const wind = windAt(pond.weather, pond.time, 1)
+  const strength = Math.hypot(wind.x, wind.y) / 0.4
+  if (strength < 0.02) return
+  const along = { x: Math.cos(pond.weather.windAngle), y: Math.sin(pond.weather.windAngle) }
+  const across = { x: -along.y, y: along.x }
+  // 突風が水面を渡っていく、幅の広い帯。風が当たったところは水面がざわついて、少し白っぽく見える
+  if (!lite) {
+    const span = 280
+    const reach = Math.abs(along.x) * pond.width + Math.abs(along.y) * pond.height
+    const origin = { x: along.x < 0 ? pond.width : 0, y: along.y < 0 ? pond.height : 0 }
+    for (let k = 0; k < 3; k++) {
+      const center = ((time * 45 + k * (reach + span) / 3) % (reach + span)) - span / 2
+      const from = { x: origin.x + along.x * (center - span / 2), y: origin.y + along.y * (center - span / 2) }
+      const to = { x: origin.x + along.x * (center + span / 2), y: origin.y + along.y * (center + span / 2) }
+      const band = ctx.createLinearGradient(from.x, from.y, to.x, to.y)
+      band.addColorStop(0, 'rgba(210, 236, 240, 0)')
+      band.addColorStop(0.5, `rgba(210, 236, 240, ${0.07 * Math.min(1, strength)})`)
+      band.addColorStop(1, 'rgba(210, 236, 240, 0)')
+      ctx.fillStyle = band
+      ctx.fillRect(0, 0, pond.width, pond.height)
+    }
+  }
+
+  const count = Math.round(Math.min(220, (pond.width * pond.height) / 2200))
+  const wrapX = pond.width + 40
+  const wrapY = pond.height + 40
+  ctx.strokeStyle = `rgba(226, 244, 246, ${0.3 * Math.min(1, strength)})`
+  ctx.lineWidth = 1.3
+  ctx.lineCap = 'round'
+  ctx.beginPath()
+  for (let i = 0; i < count; i++) {
+    const drift = time * (34 + hash(i + 0.21) * 30)
+    const x = ((((hash(i) * wrapX + along.x * drift) % wrapX) + wrapX) % wrapX) - 20
+    const y = ((((hash(i + 0.53) * wrapY + along.y * drift) % wrapY) + wrapY) % wrapY) - 20
+    // 1つのさざ波は、生まれて伸び、縮んで消える
+    const life = (time * (0.35 + hash(i + 0.77) * 0.4) + hash(i + 0.91)) % 1
+    const half = (5 + hash(i + 0.33) * 9) * Math.sin(life * Math.PI) * Math.min(1, strength * 1.3)
+    if (half < 0.6) continue
+    ctx.moveTo(x - across.x * half, y - across.y * half)
+    ctx.quadraticCurveTo(x + along.x * half * 0.5, y + along.y * half * 0.5, x + across.x * half, y + across.y * half)
+  }
+  ctx.stroke()
+}
+
+/** 水の色。沈んだものは、この色に近づいて見えにくくなる */
+const WATER = [24, 82, 92] as const
+
+/**
+ * エサを1粒描く。水を吸うほど色が濃くなり、沈むほど小さく、水の色に溶けて薄くなる
+ */
+function drawPellet(ctx: CanvasRenderingContext2D, pellet: Pellet, depth: number): void {
+  const soak = pelletSoak(pellet)
+  const fade = depth * 0.75
+  const mix = (dry: readonly number[], wet: readonly number[]) =>
+    dry.map((value, i) => Math.round((value + ((wet[i] ?? value) - value) * soak) * (1 - fade) + (WATER[i] ?? 0) * fade)).join(', ')
+  const radius = 3.4 * (1 - depth * 0.35)
+  ctx.globalAlpha = 1 - depth ** 1.5
+  ctx.fillStyle = `rgb(${mix([156, 106, 52], [104, 66, 34])})`
+  ctx.beginPath()
+  ctx.arc(pellet.x, pellet.y, radius, 0, Math.PI * 2)
+  ctx.fill()
+  // 乾いているうちは、上に光が当たって明るい
+  ctx.globalAlpha *= 1 - soak * 0.7
+  ctx.fillStyle = `rgb(${mix([214, 164, 102], [150, 104, 60])})`
+  ctx.beginPath()
+  ctx.arc(pellet.x - radius * 0.3, pellet.y - radius * 0.3, radius * 0.38, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.globalAlpha = 1
 }
 
 /**
@@ -197,7 +332,7 @@ const CAUSTIC_TILE = 200
 let causticTile: HTMLCanvasElement | null = null
 const causticPatterns = new WeakMap<CanvasRenderingContext2D, CanvasPattern>()
 
-function drawCaustics(ctx: CanvasRenderingContext2D, pond: Pond, time: number, lite: boolean): void {
+function drawCaustics(ctx: CanvasRenderingContext2D, pond: Pond, time: number, lite: boolean, light: number): void {
   let pattern = causticPatterns.get(ctx)
   if (!pattern) {
     causticTile ??= createCausticTile()
@@ -214,7 +349,7 @@ function drawCaustics(ctx: CanvasRenderingContext2D, pond: Pond, time: number, l
   for (const [scale, vx, vy, alpha, turn] of lite ? layers.slice(0, 1) : layers) {
     const span = CAUSTIC_TILE * scale
     ctx.save()
-    ctx.globalAlpha = alpha
+    ctx.globalAlpha = alpha * light
     ctx.rotate(turn)
     ctx.translate(((time * vx) % span) - span, ((time * vy) % span) - span)
     ctx.scale(scale, scale)
