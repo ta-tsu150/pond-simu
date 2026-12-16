@@ -10,7 +10,7 @@ export interface DrawOptions {
   pixelRatio: number
   /**
    * 軽くする。端末が描くのに追いつかないとき（view が測って決める）に、
-   * 姿のゆらぎ・水草・水面のきらめき・手前の粒・光の2枚目を省く
+   * 姿のゆらぎ・水草・手前の粒・光の2枚目を省く
    */
   lite: boolean
 }
@@ -113,7 +113,7 @@ export function drawPond(ctx: CanvasRenderingContext2D, pond: Pond, background: 
 
   for (const bubble of pond.bubbles) drawBubble(ctx, bubble)
   for (const ripple of pond.ripples) drawRipple(ctx, ripple, options)
-  drawSurface(ctx, pond, time, options.reduceMotion || options.lite)
+  drawSurface(ctx, pond)
 }
 
 /**
@@ -174,68 +174,14 @@ function drawWeeds(ctx: CanvasRenderingContext2D, pond: Pond, time: number): voi
   }
 }
 
-/** 水面。空の明るさがうっすら映り、ところどころで光がきらりと光る */
-function drawSurface(ctx: CanvasRenderingContext2D, pond: Pond, time: number, still: boolean): void {
+/** 水面。空の明るさがうっすら映る */
+function drawSurface(ctx: CanvasRenderingContext2D, pond: Pond): void {
   const { width, height } = pond
   const sky = ctx.createLinearGradient(0, 0, width * 0.7, height * 0.6)
   sky.addColorStop(0, 'rgba(235, 245, 255, 0.09)')
   sky.addColorStop(1, 'rgba(235, 245, 255, 0)')
   ctx.fillStyle = sky
   ctx.fillRect(0, 0, width, height)
-  if (still) return
-
-  const count = Math.round(Math.min(40, Math.max(12, (width * height) / 24000)))
-  ctx.save()
-  ctx.globalCompositeOperation = 'lighter'
-  for (let i = 0; i < count; i++) {
-    // 光るたびに場所・形・向き・大きさが変わるよう、何回目に光ったか（round）も混ぜて決める
-    const rate = 0.35 + hash(i + 0.77) * 0.6
-    const cycle = time * rate + hash(i + 0.21) * 10
-    const round = Math.floor(cycle)
-    const t = cycle - round
-    // 1周のうち、短いあいだだけ光る。光る長さも1つずつ違う
-    const length = 0.06 + hash(i * 13 + round * 0.37) * 0.12
-    if (t > length) continue
-    const flash = Math.sin((t / length) * Math.PI)
-    const seed = i * 31 + round * 7.13
-    const x = hash(seed + 0.11) * width
-    const y = hash(seed + 0.29) * height
-    const angle = hash(seed + 0.43) * Math.PI
-    const size = 1.2 + hash(seed + 0.61) ** 2 * 4.5
-    const kind = hash(seed + 0.83)
-    ctx.fillStyle = `rgba(255, 255, ${225 + Math.round(hash(seed + 0.97) * 30)}, ${flash * (0.3 + hash(seed + 0.05) * 0.4)})`
-    ctx.save()
-    ctx.translate(x, y)
-    ctx.rotate(angle)
-    if (kind < 0.45) {
-      // 波の背にそった、細長い光
-      const stretch = 2 + hash(seed + 0.17) * 3
-      ctx.beginPath()
-      ctx.ellipse(0, 0, size * stretch * 0.6, size * 0.35, 0, 0, Math.PI * 2)
-      ctx.fill()
-    } else if (kind < 0.7) {
-      // 十字に光る。縦と横の長さを変える
-      const other = 0.4 + hash(seed + 0.19) * 0.6
-      ctx.beginPath()
-      ctx.ellipse(0, 0, size * 1.6, size * 0.3, 0, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.beginPath()
-      ctx.ellipse(0, 0, size * 0.3, size * 1.6 * other, 0, 0, Math.PI * 2)
-      ctx.fill()
-    } else {
-      // 小さな粒が2〜4個、近くに散らばる
-      const dots = 2 + Math.floor(hash(seed + 0.23) * 3)
-      for (let d = 0; d < dots; d++) {
-        const dx = (hash(seed + d * 1.1) - 0.5) * size * 5
-        const dy = (hash(seed + d * 2.3) - 0.5) * size * 2
-        ctx.beginPath()
-        ctx.arc(dx, dy, size * (0.25 + hash(seed + d * 3.7) * 0.35), 0, Math.PI * 2)
-        ctx.fill()
-      }
-    }
-    ctx.restore()
-  }
-  ctx.restore()
 }
 
 /** 水面の揺れで集まった光が、池の底で網目のように揺らぐ（コースティクス）。模様は1枚作って、2枚を別々に流して重ねる */
