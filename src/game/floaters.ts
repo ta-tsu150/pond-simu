@@ -7,9 +7,13 @@ export interface LilyPad {
   id: number
   x: number
   y: number
-  /** ゆらゆら揺れる中心 */
+  /** ゆらゆら揺れる中心。押されても、ばねのようにここへ戻る */
   anchorX: number
   anchorY: number
+  vx: number
+  vy: number
+  /** 回る速さ（ラジアン/秒）。押されると回り、だんだん spin に戻る */
+  turn: number
   radius: number
   /** 切れ込みの向き */
   angle: number
@@ -82,6 +86,9 @@ export function createLilyPads(width: number, height: number, koi: number, rando
         y,
         anchorX: x,
         anchorY: y,
+        vx: 0,
+        vy: 0,
+        turn: 0,
         radius,
         angle: random() * Math.PI * 2,
         spin: between(random, -0.03, 0.03),
@@ -114,12 +121,59 @@ export function createLeaves(width: number, height: number, koi: number, random:
   })
 }
 
-/** 睡蓮の葉は、もとの場所のまわりでわずかに揺れ、ゆっくり回る */
-export function stepLilyPads(pads: LilyPad[], time: number, seconds: number): void {
+/**
+ * 睡蓮の葉は、もとの場所のまわりでわずかに揺れ、ゆっくり回る。
+ * 水面近くの魚が下をくぐったり、そばで食べたりすると押されて動き、ばねのようにゆっくり戻る
+ */
+export function stepLilyPads(pads: LilyPad[], fish: Fish[], time: number, seconds: number): void {
   for (const pad of pads) {
-    pad.x = pad.anchorX + Math.sin(time * 0.17 + pad.id) * pad.radius * 0.06
-    pad.y = pad.anchorY + Math.cos(time * 0.13 + pad.id * 1.7) * pad.radius * 0.06
-    pad.angle += pad.spin * seconds
+    for (const one of fish) {
+      if (one.depth > 0.3) continue
+      const reach = pad.radius + one.length * 0.25
+      const gap = distance(one, pad)
+      if (gap > 0 && gap < reach) {
+        // 大きい葉ほど重く、動きにくい
+        const push = ((reach - gap) / reach) * 900 * (1 - one.depth / 0.3) * seconds / pad.radius
+        pad.vx += ((pad.x - one.x) / gap) * push
+        pad.vy += ((pad.y - one.y) / gap) * push
+        pad.turn += push * 0.02 * Math.sign(Math.sin(one.heading - Math.atan2(pad.y - one.y, pad.x - one.x)) || 1)
+      }
+    }
+    const restX = pad.anchorX + Math.sin(time * 0.17 + pad.id) * pad.radius * 0.06
+    const restY = pad.anchorY + Math.cos(time * 0.13 + pad.id * 1.7) * pad.radius * 0.06
+    // ゆるいばねと、水の抵抗
+    pad.vx += ((restX - pad.x) * 2.5 - pad.vx * 1.8) * seconds
+    pad.vy += ((restY - pad.y) * 2.5 - pad.vy * 1.8) * seconds
+    pad.x += pad.vx * seconds
+    pad.y += pad.vy * seconds
+    pad.turn += (pad.spin - pad.turn) * Math.min(1, seconds * 0.8)
+    pad.angle += pad.turn * seconds
+  }
+}
+
+/**
+ * 水面で何かがはねたとき（エサが落ちた、魚が食べた）に、まわりの葉を外へ押す。
+ * reach の内側ほど強く押す
+ */
+export function splash(pads: LilyPad[], leaves: Leaf[], x: number, y: number, reach: number, strength: number): void {
+  for (const pad of pads) {
+    const gap = Math.hypot(pad.x - x, pad.y - y)
+    const edge = Math.max(0, gap - pad.radius)
+    if (edge >= reach) continue
+    const push = (1 - edge / reach) * strength * (24 / pad.radius)
+    const away = gap > 0 ? { x: (pad.x - x) / gap, y: (pad.y - y) / gap } : { x: 1, y: 0 }
+    pad.vx += away.x * push
+    pad.vy += away.y * push
+    pad.turn += push * 0.01 * (pad.id % 2 === 0 ? 1 : -1)
+  }
+  for (const leaf of leaves) {
+    const gap = Math.hypot(leaf.x - x, leaf.y - y)
+    if (gap >= reach) continue
+    const push = (1 - gap / reach) * strength * 1.6
+    const away = gap > 0 ? { x: (leaf.x - x) / gap, y: (leaf.y - y) / gap } : { x: 1, y: 0 }
+    leaf.vx += away.x * push
+    leaf.vy += away.y * push
+    leaf.angle += push * 0.01
   }
 }
 

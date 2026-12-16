@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { distance } from './geometry'
 import { STEP_SECONDS } from './loop'
+import { splash } from './floaters'
 import { createPond, dropFood, resizePond, stepPond, type Pond } from './pond'
 import { createRandom, type Random } from './random'
 
@@ -38,7 +39,17 @@ describe('睡蓮の葉と落ち葉', () => {
     const random = createRandom(8)
     const pond = createPond({ width: 375, height: 812, random })
     const anchors = pond.pads.map((pad) => ({ x: pad.x, y: pad.y, radius: pad.radius }))
+    let farthest = 0
     run(pond, random, 180, () => {
+      // 葉のそばにもエサを落として、魚に押させる
+      if (Math.round(pond.time * 120) % 600 === 0) {
+        const pad = pond.pads[0]
+        if (pad) dropFood(pond, pad.x + pad.radius, pad.y)
+      }
+      pond.pads.forEach((pad, i) => {
+        const anchor = anchors[i]
+        if (anchor) farthest = Math.max(farthest, distance(pad, anchor) / anchor.radius)
+      })
       for (const leaf of pond.leaves) {
         expect(leaf.x).toBeGreaterThanOrEqual(0)
         expect(leaf.x).toBeLessThanOrEqual(pond.width)
@@ -46,11 +57,36 @@ describe('睡蓮の葉と落ち葉', () => {
         expect(leaf.y).toBeLessThanOrEqual(pond.height)
       }
     })
-    pond.pads.forEach((pad, i) => {
-      const anchor = anchors[i]
-      if (!anchor) throw new Error('pad is missing')
-      expect(distance(pad, anchor)).toBeLessThan(anchor.radius * 0.2)
+    // 押されても、葉の大きさほどは動かない
+    expect(farthest).toBeLessThan(0.8)
+    // 押されたあと、何もなければ、もとの場所に戻る
+    const calm = createPond({ width: 375, height: 812, random: createRandom(8), koiCount: 0 })
+    const pad = calm.pads[0]
+    if (!pad) throw new Error('no pad')
+    const start = { x: pad.x, y: pad.y }
+    splash(calm.pads, calm.leaves, pad.x - pad.radius, pad.y, 80, 30)
+    run(calm, random, 0.5)
+    const pushed = distance(pad, start)
+    run(calm, random, 20)
+    expect(pushed).toBeGreaterThan(pad.radius * 0.05)
+    expect(distance(pad, start)).toBeLessThan(pad.radius * 0.12)
+  })
+
+  it('睡蓮の葉のそばで魚が水面に上がってエサを食べると、葉が揺れる', () => {
+    const random = createRandom(4)
+    const pond = createPond({ width: 375, height: 812, random, koiCount: 1 })
+    const fish = pond.fish[0]
+    const pad = pond.pads[0]
+    if (!fish || !pad) throw new Error('setup failed')
+    fish.x = pad.x + pad.radius + fish.length * 1.5
+    fish.y = pad.y
+    dropFood(pond, pad.x + pad.radius + 6, pad.y)
+    let quickest = 0
+    run(pond, random, 8, () => {
+      quickest = Math.max(quickest, Math.hypot(pad.vx, pad.vy))
     })
+    expect(fish.eaten).toBe(1)
+    expect(quickest).toBeGreaterThan(2)
   })
 
   it('水面近くを泳ぐ魚がそばを通ると、落ち葉は押しのけられる', () => {
@@ -79,6 +115,32 @@ describe('睡蓮の葉と落ち葉', () => {
     resizePond(pond, 375, 812)
     expect(pad.anchorX / 375).toBeCloseTo(ratio.x)
     expect(pad.anchorY / 812).toBeCloseTo(ratio.y)
+  })
+})
+
+describe('波紋', () => {
+  it('エサを落とすたびに、波紋の大きさ・輪の数・形が少しずつ違う', () => {
+    const pond = createPond({ width: 375, height: 812, random: createRandom(1), koiCount: 0, floaters: false })
+    for (let i = 0; i < 12; i++) dropFood(pond, 40 + i * 25, 300 + (i % 3) * 40)
+    const ripples = pond.ripples
+    expect(new Set(ripples.map((ripple) => ripple.rings)).size).toBeGreaterThanOrEqual(2)
+    expect(new Set(ripples.map((ripple) => Math.round(ripple.radius))).size).toBeGreaterThanOrEqual(6)
+    for (const ripple of ripples) {
+      expect(ripple.rings).toBeGreaterThanOrEqual(1)
+      expect(ripple.rings).toBeLessThanOrEqual(3)
+      expect(ripple.aspect).toBeGreaterThan(0.8)
+      expect(ripple.aspect).toBeLessThanOrEqual(1)
+      // 最後の輪も、寿命のうちに広がりきる
+      expect((ripple.rings - 1) * ripple.gap).toBeLessThan(ripple.life)
+    }
+  })
+
+  it('同じ場所に同じ順で落とせば、同じ波紋になる', () => {
+    const a = createPond({ width: 375, height: 812, random: createRandom(1), koiCount: 0 })
+    const b = createPond({ width: 375, height: 812, random: createRandom(1), koiCount: 0 })
+    dropFood(a, 100, 200)
+    dropFood(b, 100, 200)
+    expect(a.ripples).toEqual(b.ripples)
   })
 })
 

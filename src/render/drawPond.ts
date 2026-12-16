@@ -283,17 +283,34 @@ function hash(i: number): number {
 }
 
 function drawRipple(ctx: CanvasRenderingContext2D, ripple: Ripple, options: DrawOptions): void {
-  const t = ripple.age / ripple.life
-  const spread = 1 - (1 - t) ** 3
   const rings = options.reduceMotion ? 1 : ripple.rings
-  const strength = options.reduceMotion ? 0.25 : 0.5
-  ctx.lineWidth = 1.5
+  const strength = (options.reduceMotion ? 0.25 : 0.5) * ripple.strength
+  // 輪ごとに遅れて広がる。最後の輪が消えるときに、波紋全体が終わる
+  const span = Math.max(0.1, ripple.life - (ripple.rings - 1) * ripple.gap)
   for (let ring = 0; ring < rings; ring++) {
-    const radius = ripple.radius * spread * (1 - ring * 0.4)
+    const t = (ripple.age - ring * ripple.gap) / span
+    if (t <= 0 || t >= 1) continue
+    const spread = 1 - (1 - t) ** 3
+    const radius = ripple.radius * spread * (1 - ring * 0.16)
     if (radius <= 0) continue
-    ctx.strokeStyle = `rgba(220, 245, 240, ${(1 - t) * strength * ripple.strength})`
+    ctx.strokeStyle = `rgba(220, 245, 240, ${(1 - t) * strength})`
+    // 広がるほど細くなる
+    ctx.lineWidth = 1.8 - t * 0.9
     ctx.beginPath()
-    ctx.arc(ripple.x, ripple.y, radius, 0, Math.PI * 2)
+    ctx.ellipse(ripple.x, ripple.y, radius, radius * ripple.aspect, ripple.tilt, 0, Math.PI * 2)
     ctx.stroke()
+  }
+
+  // 落ちた瞬間の水しぶき。小さな粒が外へ飛んで消える
+  const splashTime = 0.45
+  if (options.reduceMotion || ripple.drops === 0 || ripple.age > splashTime) return
+  const t = ripple.age / splashTime
+  ctx.fillStyle = `rgba(230, 250, 245, ${(1 - t) * 0.7})`
+  for (let d = 0; d < ripple.drops; d++) {
+    const angle = hash(ripple.seed + d * 1.7) * Math.PI * 2
+    const reach = ripple.radius * (0.25 + hash(ripple.seed + d * 2.9) * 0.35) * (1 - (1 - t) ** 2)
+    ctx.beginPath()
+    ctx.arc(ripple.x + Math.cos(angle) * reach, ripple.y + Math.sin(angle) * reach, 0.8 + hash(ripple.seed + d * 4.1) * 1.2, 0, Math.PI * 2)
+    ctx.fill()
   }
 }

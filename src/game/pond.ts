@@ -3,6 +3,7 @@ import {
   createLeaves,
   createLilyPads,
   makeBubbles,
+  splash,
   stepBubbles,
   stepLeaves,
   stepLilyPads,
@@ -12,7 +13,7 @@ import {
 } from './floaters'
 import { clamp } from './geometry'
 import { createKoiPattern } from './koiPattern'
-import { between, type Random } from './random'
+import { between, createRandom, type Random } from './random'
 
 export interface Ripple {
   x: number
@@ -22,10 +23,23 @@ export interface Ripple {
   life: number
   /** 広がりきったときの半径（px） */
   radius: number
-  /** エサが落ちたときの波紋は二重にする */
-  rings: 1 | 2
+  /** 輪の数。エサが落ちたときは1〜3重 */
+  rings: number
+  /** 輪と輪のあいだの時間差（秒）。外の輪が先に広がり、内の輪が遅れて追いかける */
+  gap: number
   /** 濃さ（1 がいちばん濃い）。航跡の波紋は薄い */
   strength: number
+  /** 縦横の比（1 で真円）と傾き。水面の揺れで、きれいな円にはならない */
+  aspect: number
+  tilt: number
+  /** はね上がった水しぶきの粒の数と、その散らばり方を決める値 */
+  drops: number
+  seed: number
+}
+
+/** 1重で真円の、ふつうの波紋 */
+function plainRipple(x: number, y: number, life: number, radius: number, strength: number): Ripple {
+  return { x, y, age: 0, life, radius, rings: 1, gap: 0, strength, aspect: 1, tilt: 0, drops: 0, seed: 0 }
 }
 
 export interface Pond {
@@ -102,7 +116,8 @@ export function dropFood(pond: Pond, x: number, y: number): Pellet | null {
     age: 0,
   }
   pond.pellets.push(pellet)
-  pond.ripples.push({ x: pellet.x, y: pellet.y, age: 0, life: 1.4, radius: 34, rings: 2, strength: 1 })
+  pond.ripples.push(dropRipple(pellet))
+  splash(pond.pads, pond.leaves, pellet.x, pellet.y, 45, 8)
   return pellet
 }
 
@@ -120,7 +135,7 @@ export function stepPond(pond: Pond, random: Random, seconds: number): void {
   for (const ripple of pond.ripples) ripple.age += seconds
   pond.ripples = pond.ripples.filter((ripple) => ripple.age < ripple.life)
   pond.bubbles = stepBubbles(pond.bubbles, seconds)
-  stepLilyPads(pond.pads, pond.time, seconds)
+  stepLilyPads(pond.pads, pond.fish, pond.time, seconds)
   stepLeaves(pond.leaves, pond.fish, pond.width, pond.height, seconds)
 
   for (const fish of pond.fish) {
@@ -130,8 +145,33 @@ export function stepPond(pond: Pond, random: Random, seconds: number): void {
     if (random() < seconds / 9) pond.bubbles.push(...makeBubbles(fish.x, fish.y, 1 + Math.floor(random() * 2), fish.length * 0.05, random))
     if (!eaten) continue
     pond.pellets = pond.pellets.filter((pellet) => pellet.id !== eaten.id)
-    pond.ripples.push({ x: fish.x, y: fish.y, age: 0, life: 0.9, radius: fish.length * 0.18, rings: 1, strength: 0.8 })
+    pond.ripples.push(plainRipple(fish.x, fish.y, 0.9, fish.length * 0.18, 0.8))
     pond.bubbles.push(...makeBubbles(fish.x, fish.y, 4 + Math.floor(random() * 4), fish.length * 0.08, random))
+    // 水面で口を開けて吸いこむので、まわりの水が動いて、近くの葉が揺れる
+    splash(pond.pads, pond.leaves, fish.x, fish.y, fish.length * 0.9, 26)
+  }
+}
+
+/**
+ * エサが落ちたときの波紋。毎回、大きさ・輪の数・広がる速さ・形・しぶきが少しずつ違う。
+ * ばらつきはエサの id と位置から決めるので、同じ落とし方なら同じ波紋になる（テストで再現できる）
+ */
+function dropRipple(pellet: Pellet): Ripple {
+  const vary = createRandom(Math.imul(pellet.id, 2654435761) ^ Math.round(pellet.x * 31 + pellet.y * 17))
+  const rings = 1 + Math.floor(vary() * 3)
+  return {
+    x: pellet.x,
+    y: pellet.y,
+    age: 0,
+    life: between(vary, 1.1, 1.8),
+    radius: between(vary, 24, 44),
+    rings,
+    gap: between(vary, 0.12, 0.3),
+    strength: between(vary, 0.75, 1),
+    aspect: between(vary, 0.86, 1),
+    tilt: vary() * Math.PI,
+    drops: Math.floor(between(vary, 2, 7)),
+    seed: vary() * 1000,
   }
 }
 
@@ -141,7 +181,7 @@ function makeWake(pond: Pond, fish: Fish, seconds: number): void {
   if (fish.depth > 0.18 || fish.speed < fish.length * 0.3 || fish.wake > 0) return
   fish.wake = 0.26
   const strength = 0.35 * (1 - fish.depth / 0.18)
-  pond.ripples.push({ x: fish.x, y: fish.y, age: 0, life: 1.1, radius: fish.length * 0.2, rings: 1, strength })
+  pond.ripples.push(plainRipple(fish.x, fish.y, 1.1, fish.length * 0.2, strength))
 }
 
 /** 画面の大きさが変わったとき。池の外に出たものは内側へ寄せる */

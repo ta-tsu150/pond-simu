@@ -89,7 +89,11 @@ function paintLilyPad(ctx: CanvasRenderingContext2D, pad: LilyPad): void {
   ctx.arc(pad.x, pad.y, pad.radius * 0.97, pad.angle + 0.26, pad.angle + Math.PI * 2 - 0.26)
   ctx.stroke()
 
-  // 葉脈。真ん中から放射状に
+  // 葉脈。真ん中から放射状に。葉の形で切り抜いて、外へはみ出さないようにする
+  ctx.save()
+  ctx.beginPath()
+  padPath(ctx, pad.x, pad.y, pad.radius, pad.angle)
+  ctx.clip()
   ctx.strokeStyle = 'rgba(20, 50, 20, 0.22)'
   ctx.lineWidth = Math.max(0.6, pad.radius * 0.018)
   ctx.beginPath()
@@ -99,6 +103,7 @@ function paintLilyPad(ctx: CanvasRenderingContext2D, pad: LilyPad): void {
     ctx.lineTo(pad.x + Math.cos(a) * pad.radius * 0.9, pad.y + Math.sin(a) * pad.radius * 0.9)
   }
   ctx.stroke()
+  ctx.restore()
 
   // 水面のつや
   ctx.fillStyle = 'rgba(255, 255, 240, 0.12)'
@@ -121,27 +126,38 @@ function drawFlower(ctx: CanvasRenderingContext2D, pad: LilyPad): void {
   ctx.beginPath()
   ctx.arc(size * 0.12, size * 0.18, size * 0.95, 0, Math.PI * 2)
   ctx.fill()
-  for (const [count, reach, width, color, offset] of [
+  const petals = [
     [10, 1, 0.3, '#f4c6d4', 0],
     [8, 0.72, 0.26, '#fbe3ea', 0.3],
-  ] as const) {
+  ] as const
+  const petal = (k: number, count: number, reach: number, width: number, offset: number) => {
+    const a = (Math.PI * 2 * k) / count + offset
+    ctx.ellipse(Math.cos(a) * size * reach * 0.5, Math.sin(a) * size * reach * 0.5, size * reach * 0.5, size * width, a, 0, Math.PI * 2)
+  }
+  for (const [count, reach, width, color, offset] of petals) {
     ctx.fillStyle = color
     for (let k = 0; k < count; k++) {
-      const a = (Math.PI * 2 * k) / count + offset
       ctx.beginPath()
-      ctx.ellipse(Math.cos(a) * size * reach * 0.5, Math.sin(a) * size * reach * 0.5, size * reach * 0.5, size * width, a, 0, Math.PI * 2)
+      petal(k, count, reach, width, offset)
       ctx.fill()
     }
   }
+  // 外側の花びらのすじ。花びら1枚ずつの真ん中に、その花びらの中だけ引く
+  const [outerCount, outerReach, outerWidth, , outerOffset] = petals[0]
   ctx.strokeStyle = 'rgba(160, 80, 110, 0.25)'
   ctx.lineWidth = Math.max(0.5, size * 0.02)
-  ctx.beginPath()
-  for (let k = 0; k < 10; k++) {
-    const a = (Math.PI * 2 * k) / 10
+  for (let k = 0; k < outerCount; k++) {
+    ctx.save()
+    ctx.beginPath()
+    petal(k, outerCount, outerReach, outerWidth, outerOffset)
+    ctx.clip()
+    const a = (Math.PI * 2 * k) / outerCount + outerOffset
+    ctx.beginPath()
     ctx.moveTo(0, 0)
     ctx.lineTo(Math.cos(a) * size * 0.9, Math.sin(a) * size * 0.9)
+    ctx.stroke()
+    ctx.restore()
   }
-  ctx.stroke()
   ctx.fillStyle = '#f2c84b'
   ctx.beginPath()
   ctx.arc(0, 0, size * 0.22, 0, Math.PI * 2)
@@ -180,19 +196,22 @@ export function drawLeaf(ctx: CanvasRenderingContext2D, leaf: Leaf): void {
   shade.addColorStop(1, 'rgba(255, 230, 160, 0.1)')
   ctx.fillStyle = shade
   ctx.fill()
-  // 葉脈と柄
+  // 葉脈。葉の形で切り抜いて、縁から外へはみ出さないようにする
+  ctx.clip()
   ctx.strokeStyle = 'rgba(70, 30, 10, 0.45)'
   ctx.lineWidth = Math.max(0.6, leaf.length * 0.025)
   ctx.lineCap = 'round'
   ctx.beginPath()
-  ctx.moveTo(-leaf.length * 0.68, 0)
-  ctx.lineTo(leaf.length * 0.45, 0)
-  for (const t of [-0.25, 0, 0.25]) {
+  ctx.moveTo(-leaf.length * 0.5, 0)
+  ctx.lineTo(leaf.length * 0.42, 0)
+  for (const t of [-0.25, 0, 0.22]) {
     const at = leaf.length * t
+    // 先のほうほど葉が細いので、脇の葉脈も短くする
+    const reach = leaf.length * (0.12 - t * 0.08)
     ctx.moveTo(at, 0)
-    ctx.lineTo(at + leaf.length * 0.14, -leaf.length * 0.13)
+    ctx.lineTo(at + reach, -reach * 0.9)
     ctx.moveTo(at, 0)
-    ctx.lineTo(at + leaf.length * 0.14, leaf.length * 0.13)
+    ctx.lineTo(at + reach, reach * 0.9)
   }
   ctx.stroke()
   ctx.restore()
