@@ -79,6 +79,8 @@ export function drawPond(ctx: CanvasRenderingContext2D, pond: Pond, background: 
   // 水面に浮くエサの影
   ctx.fillStyle = 'rgba(4, 20, 26, 0.22)'
   for (const pellet of pond.pellets) {
+    // 葉の上のエサの影は、底ではなく葉の上に落ちる（下で描く）
+    if (pellet.rest) continue
     ctx.beginPath()
     ctx.arc(pellet.x + 7, pellet.y + 11, 3, 0, Math.PI * 2)
     ctx.fill()
@@ -100,6 +102,12 @@ export function drawPond(ctx: CanvasRenderingContext2D, pond: Pond, background: 
     // 沈みはじめたら薄くなる
     const fade = Math.min(1, (PELLET_LIFE - pellet.age) / 3)
     ctx.globalAlpha = fade
+    if (pellet.rest) {
+      ctx.fillStyle = 'rgba(10, 30, 10, 0.35)'
+      ctx.beginPath()
+      ctx.arc(pellet.x + 1.2, pellet.y + 1.8, 3.4, 0, Math.PI * 2)
+      ctx.fill()
+    }
     ctx.fillStyle = '#9c6a34'
     ctx.beginPath()
     ctx.arc(pellet.x, pellet.y, 3.4, 0, Math.PI * 2)

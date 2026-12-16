@@ -55,8 +55,24 @@ export interface Pellet {
   id: number
   x: number
   y: number
-  /** 落ちてからの秒数 */
+  /** 水に浮いてからの秒数。葉の上に乗っているあいだは進まない（水を吸わないので沈まない） */
   age: number
+  /** 睡蓮の葉の上に乗っているとき、その葉の上での位置。乗っているあいだは魚が食べられない */
+  rest: PadRest | null
+}
+
+/** 葉の上のエサ。位置と速さは葉といっしょに回る座標（葉の中心が原点）で持つ */
+export interface PadRest {
+  padId: number
+  u: number
+  v: number
+  vu: number
+  vv: number
+  /** 葉に乗ってからの秒数 */
+  time: number
+  /** 前のステップの葉の速さ。葉が急に動いたとき、エサが慣性で取り残されて転がるのに使う */
+  padVx: number
+  padVy: number
 }
 
 /** 魚が動くために見るもの。池（Pond）はこれを満たす */
@@ -218,7 +234,10 @@ function dive(fish: Fish, target: Pellet | undefined, random: Random, seconds: n
 function feed(fish: Fish, target: Pellet | undefined, seconds: number): Pellet | null {
   const gap = target ? distance(fish, target) : Infinity
   let wantMouth = 0
-  if (target && gap < fish.length * MOUTH_REACH && fish.depth < 0.25) {
+  if (target?.rest && gap < fish.length * MOUTH_REACH && fish.depth < 0.25) {
+    // 葉の上のエサには口が届かない。葉の裏をぱくぱくつついて、揺らして落とそうとする
+    wantMouth = 0.35 + 0.35 * Math.sin(fish.swimPhase * 2.5)
+  } else if (target && gap < fish.length * MOUTH_REACH && fish.depth < 0.25) {
     wantMouth = 1
   } else if (fish.gulp > 0) {
     // 食べたあと、もぐもぐと2回ほど小さく口を動かす
@@ -227,7 +246,7 @@ function feed(fish: Fish, target: Pellet | undefined, seconds: number): Pellet |
   fish.mouth += (wantMouth - fish.mouth) * Math.min(1, seconds * (wantMouth > fish.mouth ? 12 : 9))
   fish.gulp = Math.max(0, fish.gulp - seconds * 0.8)
 
-  if (!target) return null
+  if (!target || target.rest) return null
   // 口が開いていると、近くのエサが水ごと口へ吸い寄せられる
   if (fish.mouth > 0.5 && gap < fish.length * SUCTION_REACH && gap > 0) {
     const pull = Math.min(gap, fish.length * 1.4 * fish.mouth * seconds)
@@ -251,7 +270,9 @@ function chooseTarget(fish: Fish, around: Surroundings): Pellet | undefined {
   let nearest: Pellet | undefined
   let nearestGap = Infinity
   for (const pellet of around.pellets) {
-    if (pellet.age < fish.reaction) continue
+    // 葉の上のエサは水に浮いていないので age が進まない。葉に乗ってからの時間で気づく
+    const seen = pellet.rest ? pellet.rest.time : pellet.age
+    if (seen < fish.reaction) continue
     const gap = distance(fish, pellet)
     if (gap < nearestGap) {
       nearest = pellet

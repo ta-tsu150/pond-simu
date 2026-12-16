@@ -3,6 +3,10 @@ import {
   createLeaves,
   createLilyPads,
   makeBubbles,
+  padAt,
+  restOnPad,
+  rollOnPad,
+  settleLilyPads,
   splash,
   stepBubbles,
   stepLeaves,
@@ -87,6 +91,7 @@ export function createPond({ width, height, random, koiCount = 3, floaters = tru
   const nextId = () => pond.nextId++
   if (floaters) {
     pond.pads = createLilyPads(width, height, length, random, nextId)
+    settleLilyPads(pond.pads, 0)
     pond.leaves = createLeaves(width, height, length, random, nextId)
   }
   for (let i = 0; i < koiCount; i++) {
@@ -114,8 +119,16 @@ export function dropFood(pond: Pond, x: number, y: number): Pellet | null {
     x: clamp(x, 0, pond.width),
     y: clamp(y, 0, pond.height),
     age: 0,
+    rest: null,
   }
   pond.pellets.push(pellet)
+  const pad = padAt(pond.pads, pellet.x, pellet.y)
+  if (pad) {
+    // 睡蓮の葉の上に落ちた。水には落ちないので波紋は出ず、葉が少し揺れるだけ
+    restOnPad(pellet, pad)
+    splash([pad], [], pellet.x, pellet.y, 10, 4)
+    return pellet
+  }
   pond.ripples.push(dropRipple(pellet))
   splash(pond.pads, pond.leaves, pellet.x, pellet.y, 45, 8)
   return pellet
@@ -125,10 +138,20 @@ export function stepPond(pond: Pond, random: Random, seconds: number): void {
   pond.time += seconds
 
   for (const pellet of pond.pellets) {
+    if (pellet.rest) continue
     pellet.age += seconds
     // 水面でゆっくり漂う
     pellet.x += Math.sin(pond.time * 0.6 + pellet.id) * 3 * seconds
     pellet.y += Math.cos(pond.time * 0.5 + pellet.id * 1.7) * 3 * seconds
+    // 浮いているエサは葉の下にもぐりこまない。葉の縁で止まる
+    for (const pad of pond.pads) {
+      const gap = Math.hypot(pellet.x - pad.x, pellet.y - pad.y)
+      const edge = pad.radius * 1.03
+      if (gap >= edge) continue
+      const out = gap > 0 ? { x: (pellet.x - pad.x) / gap, y: (pellet.y - pad.y) / gap } : { x: 1, y: 0 }
+      pellet.x = pad.x + out.x * edge
+      pellet.y = pad.y + out.y * edge
+    }
   }
   pond.pellets = pond.pellets.filter((pellet) => pellet.age < PELLET_LIFE)
 
@@ -137,6 +160,7 @@ export function stepPond(pond: Pond, random: Random, seconds: number): void {
   pond.bubbles = stepBubbles(pond.bubbles, seconds)
   stepLilyPads(pond.pads, pond.fish, pond.time, seconds)
   stepLeaves(pond.leaves, pond.fish, pond.width, pond.height, seconds)
+  stepFoodOnPads(pond, seconds)
 
   for (const fish of pond.fish) {
     const eaten = stepFish(fish, pond, random, seconds)
@@ -149,6 +173,27 @@ export function stepPond(pond: Pond, random: Random, seconds: number): void {
     pond.bubbles.push(...makeBubbles(fish.x, fish.y, 4 + Math.floor(random() * 4), fish.length * 0.08, random))
     // 水面で口を開けて吸いこむので、まわりの水が動いて、近くの葉が揺れる
     splash(pond.pads, pond.leaves, fish.x, fish.y, fish.length * 0.9, 26)
+  }
+}
+
+/** 葉の上のエサを転がし、縁から落ちたら水に浮かべる */
+function stepFoodOnPads(pond: Pond, seconds: number): void {
+  for (const pellet of pond.pellets) {
+    const rest = pellet.rest
+    if (!rest) continue
+    const pad = pond.pads.find((one) => one.id === rest.padId)
+    if (!pad) {
+      pellet.rest = null
+      continue
+    }
+    if (!rollOnPad(pellet, pad, pond.fish, seconds)) continue
+    // 縁から水へ落ちる。葉のすぐ外に、ぽちゃんと小さな波紋
+    pellet.rest = null
+    const out = Math.hypot(pellet.x - pad.x, pellet.y - pad.y) || 1
+    pellet.x = clamp(pad.x + ((pellet.x - pad.x) / out) * pad.radius * 1.06, 0, pond.width)
+    pellet.y = clamp(pad.y + ((pellet.y - pad.y) / out) * pad.radius * 1.06, 0, pond.height)
+    pond.ripples.push(plainRipple(pellet.x, pellet.y, 1, 18, 0.8))
+    splash(pond.pads, pond.leaves, pellet.x, pellet.y, 30, 5)
   }
 }
 

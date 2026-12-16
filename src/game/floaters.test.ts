@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { distance } from './geometry'
+import { angleDifference, distance } from './geometry'
 import { STEP_SECONDS } from './loop'
 import { splash } from './floaters'
 import { createPond, dropFood, resizePond, stepPond, type Pond } from './pond'
@@ -72,6 +72,35 @@ describe('睡蓮の葉と落ち葉', () => {
     expect(distance(pad, start)).toBeLessThan(pad.radius * 0.12)
   })
 
+  it('睡蓮の葉はカクッと動かない（1/60 秒で速さが 3 px/秒、回る速さが 0.05 rad/秒より大きく変わらない）', () => {
+    const random = createRandom(4)
+    const pond = createPond({ width: 375, height: 812, random })
+    const previous = new Map<number, { x: number; y: number; angle: number; vx: number; vy: number; turn: number }>()
+    let speedJump = 0
+    let turnJump = 0
+    for (let frame = 0; frame < 60 * 60; frame++) {
+      // 葉のそばにエサを落として、はねる水と、食べに来る魚で葉を押させる
+      if (frame % 120 === 0) {
+        const pad = pond.pads[(frame / 120) % pond.pads.length]
+        if (pad) dropFood(pond, pad.x + pad.radius * 1.1, pad.y)
+      }
+      run(pond, random, 1 / 60)
+      for (const pad of pond.pads) {
+        const last = previous.get(pad.id)
+        const vx = last ? (pad.x - last.x) * 60 : 0
+        const vy = last ? (pad.y - last.y) * 60 : 0
+        const turn = last ? angleDifference(last.angle, pad.angle) * 60 : 0
+        if (last) {
+          speedJump = Math.max(speedJump, Math.hypot(vx - last.vx, vy - last.vy))
+          turnJump = Math.max(turnJump, Math.abs(turn - last.turn))
+        }
+        previous.set(pad.id, { x: pad.x, y: pad.y, angle: pad.angle, vx, vy, turn })
+      }
+    }
+    expect(speedJump).toBeLessThan(3)
+    expect(turnJump).toBeLessThan(0.05)
+  })
+
   it('睡蓮の葉のそばで魚が水面に上がってエサを食べると、葉が揺れる', () => {
     const random = createRandom(4)
     const pond = createPond({ width: 375, height: 812, random, koiCount: 1 })
@@ -115,6 +144,73 @@ describe('睡蓮の葉と落ち葉', () => {
     resizePond(pond, 375, 812)
     expect(pad.anchorX / 375).toBeCloseTo(ratio.x)
     expect(pad.anchorY / 812).toBeCloseTo(ratio.y)
+  })
+})
+
+describe('睡蓮の葉の上のエサ', () => {
+  it('葉の上に落ちたエサは葉に乗り、水には落ちない（波紋が出ない）', () => {
+    const pond = createPond({ width: 375, height: 812, random: createRandom(1), koiCount: 0 })
+    const pad = pond.pads[0]
+    if (!pad) throw new Error('no pad')
+    const pellet = dropFood(pond, pad.x, pad.y)
+    expect(pellet?.rest?.padId).toBe(pad.id)
+    expect(pond.ripples).toHaveLength(0)
+  })
+
+  it('葉の上のエサは葉といっしょに動く', () => {
+    const random = createRandom(1)
+    const pond = createPond({ width: 375, height: 812, random, koiCount: 0 })
+    const pad = pond.pads[0]
+    if (!pad) throw new Error('no pad')
+    const pellet = dropFood(pond, pad.x + pad.radius * 0.3, pad.y)
+    if (!pellet) throw new Error('no pellet')
+    splash(pond.pads, [], pad.x - pad.radius * 2, pad.y, pad.radius * 3, 20)
+    run(pond, random, 2)
+    expect(pellet.rest).not.toBeNull()
+    expect(Math.hypot(pellet.x - pad.x, pellet.y - pad.y)).toBeLessThan(pad.radius)
+  })
+
+  for (const seed of [1, 2, 3, 4, 5]) {
+    it(`魚は葉の上のエサを食べられない。下からつついて落としてから食べる（シード ${seed}）`, () => {
+      const random = createRandom(seed)
+      const pond = createPond({ width: 375, height: 812, random })
+      const pad = pond.pads[0]
+      if (!pad) throw new Error('no pad')
+      const pellet = dropFood(pond, pad.x + pad.radius * 0.2, pad.y)
+      if (!pellet) throw new Error('no pellet')
+      let onPadAtLastSight = true
+      let fellAt = -1
+      run(pond, random, 25, () => {
+        if (!pond.pellets.includes(pellet)) return
+        onPadAtLastSight = pellet.rest !== null
+        if (!onPadAtLastSight && fellAt < 0) fellAt = pond.time
+      })
+      expect(pond.pellets).not.toContain(pellet)
+      expect(onPadAtLastSight).toBe(false)
+      expect(fellAt).toBeGreaterThan(0)
+      // 何もしなくても 10 秒で転がりはじめるが、魚がつつけばそれより早く落ちる
+      expect(fellAt).toBeLessThan(10)
+    })
+  }
+
+  it('魚がいなくても、しばらくすると葉から転がり落ちて水に浮かぶ', () => {
+    const random = createRandom(1)
+    const pond = createPond({ width: 375, height: 812, random, koiCount: 0 })
+    const pad = pond.pads[0]
+    if (!pad) throw new Error('no pad')
+    const pellet = dropFood(pond, pad.x, pad.y)
+    if (!pellet) throw new Error('no pellet')
+    run(pond, random, 8)
+    expect(pellet.rest).not.toBeNull()
+    expect(pellet.age).toBe(0)
+    let plop = 0
+    run(pond, random, 15, () => {
+      if (!pellet.rest) plop = Math.max(plop, pond.ripples.length)
+    })
+    expect(pellet.rest).toBeNull()
+    expect(Math.hypot(pellet.x - pad.x, pellet.y - pad.y)).toBeGreaterThan(pad.radius)
+    // 水に落ちたとき、ぽちゃんと波紋が出る
+    expect(plop).toBeGreaterThan(0)
   })
 })
 
