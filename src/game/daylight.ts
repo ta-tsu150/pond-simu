@@ -13,8 +13,14 @@ export interface Daylight {
   glow: [number, number, number, number]
 }
 
-/** 光が変わるのは5分ごと。こまめに変えず、変わるときも気づかないくらいゆっくり移る */
-export const DAYLIGHT_STEP_MINUTES = 5
+/**
+ * 池の一日。開いたときは昼で、5分（池が動いている時間）ごとに、この並びの次の時刻の光へ1段ずつ移る。
+ * 一回りで1時間。昼が長めで、夜は10分ほど。端末の時計は見ない（夜に開いても暗いところから始まらないように）
+ */
+export const DAYLIGHT_STEP_SECONDS = 5 * 60
+export const DAYLIGHT_HOURS = [12, 14, 16, 17, 18, 19, 21, 2, 5, 6, 8, 10] as const
+/** 次の段の光へ移るのにかける秒数。変わった瞬間に気づかないくらい、ゆっくり移る */
+const DAYLIGHT_FADE_SECONDS = 20
 
 /** 一日の中の、目印になる時刻（分）と、そのときの光。あいだの時刻は前後の目印から決める */
 const NIGHT = { tint: [104, 122, 178], caustics: 0.12, glow: [120, 150, 210, 0.04] } satisfies Daylight
@@ -38,10 +44,15 @@ const KEYS: readonly ({ at: number } & Daylight)[] = [
   { at: 24 * 60, ...NIGHT },
 ]
 
-/** 0:00 からの分を、5分きざみに切り捨てる */
-export function daylightMinute(hours: number, minutes: number): number {
-  const total = hours * 60 + minutes
-  return Math.floor(total / DAYLIGHT_STEP_MINUTES) * DAYLIGHT_STEP_MINUTES
+/** 池ができてからの秒数で決まる光。段が変わったところから、前の段の光と混ぜてゆっくり移る */
+export function pondDaylight(time: number): Daylight {
+  const count = DAYLIGHT_HOURS.length
+  const step = Math.max(0, Math.floor(time / DAYLIGHT_STEP_SECONDS))
+  const hourOf = (index: number) => DAYLIGHT_HOURS[((index % count) + count) % count] ?? 12
+  const now = daylightAt(hourOf(step) * 60)
+  if (step === 0) return now
+  const t = clamp((time - step * DAYLIGHT_STEP_SECONDS) / DAYLIGHT_FADE_SECONDS, 0, 1)
+  return mixDaylight(daylightAt(hourOf(step - 1) * 60), now, t * t * (3 - 2 * t))
 }
 
 /** その時刻（0:00 からの分）の光 */
