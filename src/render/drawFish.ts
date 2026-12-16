@@ -23,20 +23,83 @@ const LIP: Record<KoiVariety, string> = {
   ogon: '#f2d38a',
 }
 
-/** 鯉を上から見た形で描く。影 → 腹びれ・胸びれ → 尾びれ → 体 → 背びれ → 頭（えらぶた・目・ひげ・口）の順に重ねる */
-export function drawFish(ctx: CanvasRenderingContext2D, fish: Fish): void {
-  const shape = bodyShape(fish)
-  const { pattern } = fish
+/** 深い水の色。深いところの魚は、この色に沈んで見える */
+const DEEP_WATER = '23, 72, 82'
 
-  // 影。水底に落ちる影なので、少しずらして薄く
+/** 魚ごとの下書き用キャンバス。魚を一度ここに描いてから、深さに応じて水の色をかぶせて池に貼る */
+const layers = new WeakMap<Fish, HTMLCanvasElement>()
+
+/** 深さで変わる見た目。水面に近いほど大きく（カメラに近い）、深いほど小さく、水の色に沈む */
+function depthLook(fish: Fish): { scale: number; tint: number } {
+  return { scale: 1.05 - fish.depth * 0.13, tint: fish.depth * 0.5 }
+}
+
+/** 体の真ん中あたり。深さで大きさを変えるときの中心 */
+function middle(fish: Fish): Point {
+  return fish.spine[Math.floor(fish.spine.length / 2)] ?? { x: fish.x, y: fish.y }
+}
+
+/**
+ * 池の底に落ちる影。光は左上から差すので右下にずれる。
+ * 水面に近い魚ほど底から遠いので、影は大きくずれて薄くなる。深い魚の影は近くて濃い
+ */
+export function drawFishShadow(ctx: CanvasRenderingContext2D, fish: Fish): void {
+  const shape = bodyShape(fish)
+  const { scale } = depthLook(fish)
+  const center = middle(fish)
+  const away = fish.length * (0.04 + (1 - fish.depth) * 0.16)
   ctx.save()
-  ctx.translate(fish.length * 0.06, fish.length * 0.1)
-  ctx.fillStyle = 'rgba(4, 20, 26, 0.26)'
+  ctx.translate(center.x + away * 0.6, center.y + away)
+  ctx.scale(scale, scale)
+  ctx.translate(-center.x, -center.y)
+  ctx.fillStyle = `rgba(4, 20, 26, ${0.12 + fish.depth * 0.16})`
   traceBody(ctx, shape)
   ctx.fill()
   traceTail(ctx, fish, shape)
   ctx.fill()
   ctx.restore()
+}
+
+/** 深さに合わせて、水の色に沈めて描く */
+export function drawFishInWater(ctx: CanvasRenderingContext2D, fish: Fish, pixelRatio: number): void {
+  const { scale, tint } = depthLook(fish)
+  const center = middle(fish)
+  // 体長の 2.2 倍の四角に、尾びれ・胸びれまで収まる
+  const size = Math.ceil(fish.length * 2.2)
+  let layer = layers.get(fish)
+  if (!layer) {
+    layer = document.createElement('canvas')
+    layers.set(fish, layer)
+  }
+  const pixels = Math.ceil(size * pixelRatio)
+  if (layer.width !== pixels) {
+    layer.width = pixels
+    layer.height = pixels
+  }
+  const lctx = layer.getContext('2d')
+  if (!lctx) return
+  lctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
+  lctx.clearRect(0, 0, size, size)
+  lctx.translate(size / 2 - center.x, size / 2 - center.y)
+  drawFish(lctx, fish)
+  lctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
+  lctx.globalCompositeOperation = 'source-atop'
+  lctx.fillStyle = `rgba(${DEEP_WATER}, ${tint})`
+  lctx.fillRect(0, 0, size, size)
+  lctx.globalCompositeOperation = 'source-over'
+
+  ctx.save()
+  ctx.translate(center.x, center.y)
+  ctx.scale(scale, scale)
+  ctx.globalAlpha = 1 - fish.depth * 0.18
+  ctx.drawImage(layer, -size / 2, -size / 2, size, size)
+  ctx.restore()
+}
+
+/** 鯉を上から見た形で描く。腹びれ・胸びれ → 尾びれ → 体 → 背びれ → 頭（えらぶた・目・ひげ・口）の順に重ねる */
+export function drawFish(ctx: CanvasRenderingContext2D, fish: Fish): void {
+  const shape = bodyShape(fish)
+  const { pattern } = fish
 
   drawLowerFins(ctx, fish, shape, pattern.fin)
   drawTail(ctx, fish, shape, pattern.fin)
@@ -264,26 +327,20 @@ function fanFin(ctx: CanvasRenderingContext2D, base: Point, angle: number, lengt
   ctx.restore()
 }
 
-/** 尾びれの向き。尾の付け根の向きに、しなって遅れてくるぶんを足す */
-function tailAngle(shape: BodyShape): number {
+/** 尾びれの向き。尾の付け根の向きに、遅れてしなるぶん（game 側でばねとして動かしている）を足す */
+function tailAngle(fish: Fish, shape: BodyShape): number {
   const last = shape.center.length - 1
   const tail = shape.center[last]
   const before = shape.center[last - 1]
-  const before2 = shape.center[last - 2]
-  if (!tail || !before || !before2) return 0
-  const end = Math.atan2(tail.y - before.y, tail.x - before.x)
-  const previous = Math.atan2(before.y - before2.y, before.x - before2.x)
-  let lag = end - previous
-  if (lag > Math.PI) lag -= Math.PI * 2
-  if (lag < -Math.PI) lag += Math.PI * 2
-  return end + lag * 1.3
+  if (!tail || !before) return 0
+  return Math.atan2(tail.y - before.y, tail.x - before.x) + fish.tailFin
 }
 
 /** 尾びれのパス。真ん中がくぼんだ二股で、大きく薄い */
 function traceTail(ctx: CanvasRenderingContext2D, fish: Fish, shape: BodyShape): void {
   const base = shape.center[shape.center.length - 1]
   if (!base) return
-  const angle = tailAngle(shape)
+  const angle = tailAngle(fish, shape)
   const len = fish.length * 0.3
   const spread = fish.length * 0.13
   const dir = { x: Math.cos(angle), y: Math.sin(angle) }
@@ -321,7 +378,7 @@ function drawTail(ctx: CanvasRenderingContext2D, fish: Fish, shape: BodyShape, c
   ctx.fill()
 
   // すじ（鰭条）
-  const angle = tailAngle(shape)
+  const angle = tailAngle(fish, shape)
   ctx.globalAlpha = 0.16
   ctx.strokeStyle = '#000'
   ctx.lineWidth = Math.max(0.5, fish.length * 0.005)

@@ -171,6 +171,41 @@ describe('stepPond', () => {
     for (const fish of pond.fish) expect(fish.mouth).toBeLessThan(0.05)
   })
 
+  it('尾びれは跳ねない（1/60 秒で 0.12 ラジアンより大きく向きが変わらない）', () => {
+    const random = createRandom(4)
+    const pond = createPond({ width: 375, height: 812, random })
+    const previous: number[] = []
+    let biggest = 0
+    for (let frame = 0; frame < 60 * 40; frame++) {
+      if (frame % 90 === 0) dropFood(pond, random() * 375, random() * 812)
+      run(pond, random, 1 / 60)
+      pond.fish.forEach((fish, i) => {
+        const tail = fish.spine[SPINE_POINTS - 1]
+        const beforeTail = fish.spine[SPINE_POINTS - 2]
+        if (!tail || !beforeTail) throw new Error('spine is short')
+        const fin = Math.atan2(tail.y - beforeTail.y, tail.x - beforeTail.x) + fish.tailFin
+        const last = previous[i]
+        if (last !== undefined) biggest = Math.max(biggest, Math.abs(angleDifference(last, fin)))
+        previous[i] = fin
+      })
+    }
+    expect(biggest).toBeLessThan(0.12)
+  })
+
+  it('エサを食べるときは水面まで上がってくる', () => {
+    const random = createRandom(7)
+    const pond = createPond({ width: 375, height: 812, random })
+    for (const fish of pond.fish) fish.depth = 0.9
+    dropFood(pond, 187, 406)
+    let depthWhenEaten = -1
+    run(pond, random, 10, () => {
+      const eater = pond.fish.find((fish) => fish.gulp > 0.99)
+      if (eater) depthWhenEaten = eater.depth
+    })
+    expect(depthWhenEaten).toBeGreaterThanOrEqual(0)
+    expect(depthWhenEaten).toBeLessThan(0.25)
+  })
+
   it('食べられなかったエサは、時間がたつと消える', () => {
     const random = createRandom(1)
     const pond = createPond({ width: 375, height: 812, random, koiCount: 0 })

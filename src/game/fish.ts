@@ -22,8 +22,19 @@ export interface Fish {
   swimPhase: number
   /** 尾を振る強さ。加速するときに強く、惰性で進むときは弱い（0〜1.2くらい） */
   beat: number
+  /** 向きが変わる速さ（ラジアン/秒）。いきなり曲がりはじめたり止まったりしないよう、なめらかに変わる */
+  turnSpeed: number
   /** 曲がっているぶんの体の曲がり（頭から尾までの合計、ラジアン）。正なら左回り */
   bend: number
+  /** 尾びれの、尾の付け根に対する角度。尾の振りに遅れてしなる（ばねのように動く） */
+  tailFin: number
+  tailFinSpeed: number
+  /** 前のステップの、尾の付け根の向き。尾びれのしなりを求めるのに使う */
+  peduncle: number
+  /** 深さ（0：水面〜1：池の底近く）。深いほど水の色に沈んで見える */
+  depth: number
+  /** いま目指している深さ。ときどき気ままに変える */
+  depthGoal: number
   /** ぶらぶら泳ぐときの、向きの揺らぎ */
   wanderAngle: number
   /** エサに気づくまでの秒数。個体ごとに違うので、寄ってくる順番がばらける */
@@ -87,7 +98,13 @@ export function createFish(
     spine: Array.from({ length: SPINE_POINTS }, () => ({ x: start.x, y: start.y })),
     swimPhase: between(random, 0, Math.PI * 2),
     beat: 0.5,
+    turnSpeed: 0,
     bend: 0,
+    tailFin: 0,
+    tailFinSpeed: 0,
+    peduncle: heading + Math.PI,
+    depth: between(random, 0.35, 0.85),
+    depthGoal: between(random, 0.35, 0.85),
     wanderAngle: 0,
     reaction: between(random, 0.15, 0.7),
     targetId: null,
@@ -135,9 +152,12 @@ export function stepFish(fish: Fish, around: Surroundings, random: Random, secon
   // 食べた直後は少しのあいだゆっくりになる
   wantSpeed *= 1 - fish.gulp * 0.6
 
+  // 向きを変える速さにも慣性がある。目指す向きに近づくと回るのをゆるめ、急には止まらない
   const before = fish.heading
-  const turn = clamp(angleDifference(fish.heading, Math.atan2(wantY, wantX)), -turnRate * seconds, turnRate * seconds)
-  fish.heading += turn
+  const wantTurnSpeed = clamp(angleDifference(fish.heading, Math.atan2(wantY, wantX)) * 3, -turnRate, turnRate)
+  const turnAcceleration = turnRate * 5 * seconds
+  fish.turnSpeed += clamp(wantTurnSpeed - fish.turnSpeed, -turnAcceleration, turnAcceleration)
+  fish.heading += fish.turnSpeed * seconds
   // 鼻先ではなく重心のあたりを中心に回る。鼻先を中心に回すと、尾が振り子のように大きく振れてしまう
   const pivot = fish.length * PIVOT
   fish.x += (Math.cos(fish.heading) - Math.cos(before)) * pivot
@@ -153,22 +173,49 @@ export function stepFish(fish: Fish, around: Surroundings, random: Random, secon
   fish.y = clamp(fish.y + Math.sin(fish.heading) * fish.speed * seconds, 0, around.height)
 
   // 曲がっているあいだは、通ってきた弧に沿うように体を曲げる。遅いときに急に向きを変えると、C の字に曲がる
-  const turning = turn / seconds
-  const wantBend = clamp((turning / Math.max(fish.speed / fish.length, 0.35)) * 0.75, -MAX_TURN_BEND, MAX_TURN_BEND)
-  fish.bend += (wantBend - fish.bend) * Math.min(1, seconds * 6)
+  const wantBend = clamp((fish.turnSpeed / Math.max(fish.speed / fish.length, 0.35)) * 0.75, -MAX_TURN_BEND, MAX_TURN_BEND)
+  fish.bend += (wantBend - fish.bend) * Math.min(1, seconds * 5)
 
   // 尾を振る速さは泳ぐ速さに比例する（1回振るごとに体長の 0.7 倍ほど進む）
   fish.swimPhase += seconds * Math.PI * 2 * (0.45 + (fish.speed / fish.length) * 1.0)
   poseSpine(fish)
+  swingTailFin(fish, seconds)
+  dive(fish, target, random, seconds)
 
   return feed(fish, target, seconds)
+}
+
+/** 尾びれは尾の付け根の動きに遅れてしなる。付け根が回る速さの逆向きへ倒れようとするばねとして動かす */
+function swingTailFin(fish: Fish, seconds: number): void {
+  const tail = fish.spine[SPINE_POINTS - 1]
+  const beforeTail = fish.spine[SPINE_POINTS - 2]
+  if (!tail || !beforeTail) return
+  const peduncle = Math.atan2(tail.y - beforeTail.y, tail.x - beforeTail.x)
+  const rotating = angleDifference(fish.peduncle, peduncle) / seconds
+  fish.peduncle = peduncle
+  const want = clamp(-rotating * 0.09, -0.6, 0.6)
+  // 固有の速さ 14 rad/s、減衰比 0.7 のばね
+  const stiffness = 14 * 14
+  const damping = 2 * 0.7 * 14
+  fish.tailFinSpeed += (stiffness * (want - fish.tailFin) - damping * fish.tailFinSpeed) * seconds
+  fish.tailFin = clamp(fish.tailFin + fish.tailFinSpeed * seconds, -0.7, 0.7)
+}
+
+/** 深さを変える。エサを追うときは水面へ上がり、ふだんはときどき気ままに深さを変える */
+function dive(fish: Fish, target: Pellet | undefined, random: Random, seconds: number): void {
+  if (random() < seconds / 7) fish.depthGoal = between(random, 0.3, 0.95)
+  let want = fish.depthGoal
+  if (target) want = distance(fish, target) < fish.length * 2.5 ? 0 : Math.min(want, 0.3)
+  else if (fish.gulp > 0) want = 0
+  const rate = (want < fish.depth ? 0.8 : 0.25) * seconds
+  fish.depth = clamp(fish.depth + clamp(want - fish.depth, -rate, rate), 0, 1)
 }
 
 /** 口の開け閉めと、エサを吸い込んで食べるところ */
 function feed(fish: Fish, target: Pellet | undefined, seconds: number): Pellet | null {
   const gap = target ? distance(fish, target) : Infinity
   let wantMouth = 0
-  if (target && gap < fish.length * MOUTH_REACH) {
+  if (target && gap < fish.length * MOUTH_REACH && fish.depth < 0.25) {
     wantMouth = 1
   } else if (fish.gulp > 0) {
     // 食べたあと、もぐもぐと2回ほど小さく口を動かす

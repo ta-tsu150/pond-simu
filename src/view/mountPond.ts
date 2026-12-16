@@ -55,7 +55,7 @@ export function mountPond(canvas: HTMLCanvasElement, onFeed: () => void): () => 
     (seconds) => stepPond(pond, random, seconds),
     () => {
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
-      drawPond(ctx, pond, background, { reduceMotion: reduceMotion.matches })
+      drawPond(ctx, pond, background, { reduceMotion: reduceMotion.matches, pixelRatio })
     },
   )
 
