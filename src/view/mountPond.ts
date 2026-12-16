@@ -1,5 +1,6 @@
 import { daylightAt, pondDaylight } from '../game/daylight'
 import { startLoop } from '../game/loop'
+import { createPace, watchPace } from '../game/pace'
 import { createPond, dropFood, resizePond, stepPond, takeEvents } from '../game/pond'
 import { createRandom } from '../game/random'
 import { RAMP_SECONDS, rainStrength, startWeather, windAt } from '../game/weather'
@@ -75,16 +76,34 @@ export function mountPond(canvas: HTMLCanvasElement, options: { muted: boolean; 
   canvas.addEventListener('keydown', onKeyDown)
 
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
-  const pace = createPaceWatch()
+  // 重すぎないかの見張り。間隔だけでなく、計算と描くのに実際にかかった時間も測る（src/game/pace.ts）
+  const pace = createPace()
+  const debug = params.has('debug')
+  let lastFrame = 0
+  let work = 0
+  let detail = 1
   const stopLoop = startLoop(
-    (seconds) => stepPond(pond, random, seconds),
+    (seconds) => {
+      const start = performance.now()
+      stepPond(pond, random, seconds)
+      work += performance.now() - start
+    },
     () => {
+      const start = performance.now()
+      const gap = lastFrame > 0 ? (start - lastFrame) / 1000 : 0
+      lastFrame = start
+      // 前のフレームの仕事の量で見張る。軽くすると決まったら、1.5秒かけて細かい演出を薄くしていく
+      const lite = watchPace(pace, gap, work / 1000)
+      detail = lite ? Math.max(0, detail - Math.min(gap, 0.25) / 1.5) : 1
+      work = 0
+
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
-      const now = performance.now()
       for (const event of takeEvents(pond)) sound.play(event, pond.width)
       const wind = windAt(pond.weather, pond.time, 1)
       sound.update({ rain: rainStrength(pond.weather), wind: Math.min(1, Math.hypot(wind.x, wind.y) / 0.4) })
-      drawPond(ctx, pond, background, { reduceMotion: reduceMotion.matches, pixelRatio, lite: pace(now), daylight: fixedLight ?? pondDaylight(pond.time) })
+      drawPond(ctx, pond, background, { reduceMotion: reduceMotion.matches, pixelRatio, detail, daylight: fixedLight ?? pondDaylight(pond.time) })
+      if (debug) drawDebug(ctx, pace.interval, pace.work, detail)
+      work += performance.now() - start
     },
   )
 
@@ -101,25 +120,14 @@ export function mountPond(canvas: HTMLCanvasElement, options: { muted: boolean; 
   }
 }
 
-/**
- * 描くのが端末に重すぎないかを見張る。フレームの間隔の平均が 1/45 秒より長い状態が2秒続いたら、
- * それ以降は軽くして描く（戻さない。行ったり来たりすると、演出がちらつくため）。
- * タブを離れたあとの長い間隔は数えない
- */
-function createPaceWatch(): (now: number) => boolean {
-  let last = 0
-  let average = 1 / 60
-  let slowFor = 0
-  let lite = false
-  return (now) => {
-    const gap = (now - last) / 1000
-    last = now
-    if (lite || gap <= 0 || gap > 0.25) return lite
-    average += (gap - average) * 0.1
-    slowFor = average > 1 / 45 ? slowFor + gap : 0
-    if (slowFor > 2) lite = true
-    return lite
-  }
+/** ?debug を付けて開いたとき、左上に、フレームの間隔・1フレームの仕事の時間・細かい演出の量を出す（スマホで重さを調べる用） */
+function drawDebug(ctx: CanvasRenderingContext2D, interval: number, work: number, detail: number): void {
+  const text = `${Math.round(1 / interval)}fps  ${(work * 1000).toFixed(1)}ms  detail ${detail.toFixed(2)}`
+  ctx.font = '12px system-ui, sans-serif'
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)'
+  ctx.fillRect(8, 8, ctx.measureText(text).width + 12, 20)
+  ctx.fillStyle = '#ffffff'
+  ctx.fillText(text, 14, 22)
 }
 
 /** 開くたびに違う鯉が来るように。段階2で保存するようになったら、保存した池を読み込む */

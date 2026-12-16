@@ -126,7 +126,7 @@ function drawOgp(ctx: CanvasRenderingContext2D): void {
   dropFood(pond, x, y)
   for (const one of pond.ripples) one.age = 0.45
   for (const one of pond.pellets) one.age = 1
-  drawPond(ctx, pond, createWaterBackground(WIDTH, HEIGHT, 1), { reduceMotion: false, pixelRatio: 1, lite: false, daylight: daylightAt(12 * 60) })
+  drawPond(ctx, pond, createWaterBackground(WIDTH, HEIGHT, 1), { reduceMotion: false, pixelRatio: 1, detail: 1, daylight: daylightAt(12 * 60) })
 
   // 文字が読めるよう、左側だけ少し暗くする
   const shade = ctx.createLinearGradient(0, 0, 640, 0)

@@ -12,10 +12,10 @@ export interface DrawOptions {
   /** Canvas の1px が、画面の何ピクセルか */
   pixelRatio: number
   /**
-   * 軽くする。端末が描くのに追いつかないとき（view が測って決める）に、
-   * 姿のゆらぎ・水草・手前の粒・光の2枚目を省く
+   * 細かい演出をどれだけ描くか（1 ですべて、0 で軽くしたとき）。端末が描くのに追いつかないとき（view が測って決める）に、
+   * 水草・手前の粒・光の2枚目・突風の帯を薄くして消し、姿のゆらぎを止める。急に消えないよう、view が少しずつ下げる
    */
-  lite: boolean
+  detail: number
   /** 時間帯の光（view が時計から決める） */
   daylight: Daylight
 }
@@ -77,11 +77,15 @@ export function drawPond(ctx: CanvasRenderingContext2D, pond: Pond, background: 
   // 動きを減らす設定では、光と粒を止める
   const time = options.reduceMotion ? 0 : pond.time
 
-  if (!options.lite) drawWeeds(ctx, pond, time)
+  if (options.detail > 0) {
+    ctx.globalAlpha = options.detail
+    drawWeeds(ctx, pond, time)
+    ctx.globalAlpha = 1
+  }
   // 曇り（雨）の日と、朝夕・夜は、水底の光が弱い
   const rain = rainStrength(pond.weather)
   const causticLight = options.daylight.caustics * (1 - rain * 0.65)
-  if (causticLight > 0.03) drawCaustics(ctx, pond, time, options.lite, causticLight)
+  if (causticLight > 0.03) drawCaustics(ctx, pond, time, options.detail, causticLight)
 
   drawFloaterShadows(ctx, pond.pads, pond.leaves)
   // エサの影。沈むほど、エサの真下へ寄って薄くなる
@@ -98,7 +102,7 @@ export function drawPond(ctx: CanvasRenderingContext2D, pond: Pond, background: 
 
   drawSpecks(ctx, pond, time, 0)
   // 水の中にあるもの（魚と、沈みかけのエサ）を深いほうから描いて、水面に近いものが上に重なるようにする
-  const wobble = !options.reduceMotion && !options.lite
+  const wobble = !options.reduceMotion && options.detail > 0.5
   const underwater: { depth: number; draw: () => void }[] = pond.fish.map((fish) => ({
     depth: fish.depth,
     draw: () => drawFishInWater(ctx, fish, { pixelRatio: options.pixelRatio, time, wobble }),
@@ -109,7 +113,7 @@ export function drawPond(ctx: CanvasRenderingContext2D, pond: Pond, background: 
   }
   underwater.sort((a, b) => b.depth - a.depth)
   for (const item of underwater) item.draw()
-  if (!options.lite) drawSpecks(ctx, pond, time, 1)
+  if (options.detail > 0) drawSpecks(ctx, pond, time, 1, options.detail)
 
   // 水面に浮くもの。魚はこの下をくぐる
   for (const pad of pond.pads) drawLilyPad(ctx, pad, options.pixelRatio)
@@ -130,7 +134,7 @@ export function drawPond(ctx: CanvasRenderingContext2D, pond: Pond, background: 
   for (const bubble of pond.bubbles) drawBubble(ctx, bubble)
   for (const ripple of pond.ripples) drawRipple(ctx, ripple, options)
   drawSurface(ctx, pond)
-  drawWindRuffle(ctx, pond, time, options.lite)
+  drawWindRuffle(ctx, pond, time, options.detail)
   if (rain > 0) {
     // 雨雲で、池全体が少し暗く、灰色がかる
     ctx.fillStyle = `rgba(64, 74, 84, ${0.2 * rain})`
@@ -187,7 +191,7 @@ function drawRainStreaks(ctx: CanvasRenderingContext2D, pond: Pond, time: number
  * 風が水面を渡るときの、細かいさざ波。風下へ流れながら、1つずつ伸びては消える。
  * 位置は時刻から決まるので、状態を持たない。まとめて1回で描く（線を1本ずつ描くと重い）
  */
-function drawWindRuffle(ctx: CanvasRenderingContext2D, pond: Pond, time: number, lite: boolean): void {
+function drawWindRuffle(ctx: CanvasRenderingContext2D, pond: Pond, time: number, detail: number): void {
   if (pond.weather.kind !== 'wind') return
   const wind = windAt(pond.weather, pond.time, 1)
   const strength = Math.hypot(wind.x, wind.y) / 0.4
@@ -195,7 +199,7 @@ function drawWindRuffle(ctx: CanvasRenderingContext2D, pond: Pond, time: number,
   const along = { x: Math.cos(pond.weather.windAngle), y: Math.sin(pond.weather.windAngle) }
   const across = { x: -along.y, y: along.x }
   // 突風が水面を渡っていく、幅の広い帯。風が当たったところは水面がざわついて、少し白っぽく見える
-  if (!lite) {
+  if (detail > 0) {
     const span = 280
     const reach = Math.abs(along.x) * pond.width + Math.abs(along.y) * pond.height
     const origin = { x: along.x < 0 ? pond.width : 0, y: along.y < 0 ? pond.height : 0 }
@@ -205,7 +209,7 @@ function drawWindRuffle(ctx: CanvasRenderingContext2D, pond: Pond, time: number,
       const to = { x: origin.x + along.x * (center + span / 2), y: origin.y + along.y * (center + span / 2) }
       const band = ctx.createLinearGradient(from.x, from.y, to.x, to.y)
       band.addColorStop(0, 'rgba(210, 236, 240, 0)')
-      band.addColorStop(0.5, `rgba(210, 236, 240, ${0.07 * Math.min(1, strength)})`)
+      band.addColorStop(0.5, `rgba(210, 236, 240, ${0.07 * Math.min(1, strength) * detail})`)
       band.addColorStop(1, 'rgba(210, 236, 240, 0)')
       ctx.fillStyle = band
       ctx.fillRect(0, 0, pond.width, pond.height)
@@ -332,7 +336,7 @@ const CAUSTIC_TILE = 200
 let causticTile: HTMLCanvasElement | null = null
 const causticPatterns = new WeakMap<CanvasRenderingContext2D, CanvasPattern>()
 
-function drawCaustics(ctx: CanvasRenderingContext2D, pond: Pond, time: number, lite: boolean, light: number): void {
+function drawCaustics(ctx: CanvasRenderingContext2D, pond: Pond, time: number, detail: number, light: number): void {
   let pattern = causticPatterns.get(ctx)
   if (!pattern) {
     causticTile ??= createCausticTile()
@@ -346,10 +350,13 @@ function drawCaustics(ctx: CanvasRenderingContext2D, pond: Pond, time: number, l
     [2.1, 7, 4, 0.06, 0.3],
     [2.9, -5, 6, 0.05, -0.5],
   ] as const
-  for (const [scale, vx, vy, alpha, turn] of lite ? layers.slice(0, 1) : layers) {
+  for (const [index, [scale, vx, vy, alpha, turn]] of layers.entries()) {
+    // 2枚目は細かい演出。軽くするときは薄くして消す
+    const fade = index === 0 ? 1 : detail
+    if (fade <= 0) continue
     const span = CAUSTIC_TILE * scale
     ctx.save()
-    ctx.globalAlpha = alpha * light
+    ctx.globalAlpha = alpha * light * fade
     ctx.rotate(turn)
     ctx.translate(((time * vx) % span) - span, ((time * vy) % span) - span)
     ctx.scale(scale, scale)
@@ -401,8 +408,8 @@ function createCausticTile(): HTMLCanvasElement {
   return canvas
 }
 
-/** 水の中を漂う細かい粒。layer 0 は魚より奥、1 は手前 */
-function drawSpecks(ctx: CanvasRenderingContext2D, pond: Pond, time: number, layer: 0 | 1): void {
+/** 水の中を漂う細かい粒。layer 0 は魚より奥、1 は手前。fade で全体を薄くする */
+function drawSpecks(ctx: CanvasRenderingContext2D, pond: Pond, time: number, layer: 0 | 1, fade = 1): void {
   const count = Math.round(Math.min(90, Math.max(24, (pond.width * pond.height) / 9000)))
   const wrapX = pond.width + 20
   const wrapY = pond.height + 20
@@ -412,7 +419,7 @@ function drawSpecks(ctx: CanvasRenderingContext2D, pond: Pond, time: number, lay
     const c = hash(i + 0.71)
     const x = (((a * wrapX + time * (2 + c * 5) + Math.sin(time * 0.4 + i) * 6) % wrapX) + wrapX) % wrapX - 10
     const y = (((b * wrapY + time * (1 + a * 3) + Math.cos(time * 0.3 + i) * 5) % wrapY) + wrapY) % wrapY - 10
-    ctx.fillStyle = `rgba(214, 236, 222, ${0.1 + c * (layer ? 0.22 : 0.12)})`
+    ctx.fillStyle = `rgba(214, 236, 222, ${(0.1 + c * (layer ? 0.22 : 0.12)) * fade})`
     ctx.beginPath()
     ctx.arc(x, y, layer ? 0.9 + c * 1.1 : 0.6 + c * 0.6, 0, Math.PI * 2)
     ctx.fill()
