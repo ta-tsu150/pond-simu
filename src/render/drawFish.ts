@@ -68,9 +68,6 @@ export interface WaterLook {
   wobble: boolean
 }
 
-/** 水越しに見た姿を横に細切れにして、切れごとに左右へずらす数 */
-const WOBBLE_STRIPS = 14
-
 /** 深さに合わせて、水の色に沈めて描く。深い魚ほど、水面の揺れで姿がゆらいで見える */
 export function drawFishInWater(ctx: CanvasRenderingContext2D, fish: Fish, look: WaterLook): void {
   const { pixelRatio } = look
@@ -104,21 +101,17 @@ export function drawFishInWater(ctx: CanvasRenderingContext2D, fish: Fish, look:
   ctx.translate(center.x, center.y)
   ctx.scale(scale, scale)
   ctx.globalAlpha = 1 - fish.depth * 0.18
-  const amplitude = look.wobble ? 0.4 + fish.depth * 1.8 : 0
-  if (amplitude === 0) {
-    ctx.drawImage(layer, -size / 2, -size / 2, size, size)
-  } else {
-    const strip = size / WOBBLE_STRIPS
-    for (let k = 0; k < WOBBLE_STRIPS; k++) {
-      const top = k * strip
-      const shift = Math.sin((center.y + top) * 0.05 + look.time * 1.9) * amplitude
-      // 切れ目が見えないよう、少し重ねる。元の絵の外を指すと何も描かない端末（古い Safari）があるので、はみ出さない
-      const from = Math.floor(top * pixelRatio)
-      const rows = Math.min(pixels - from, Math.ceil(strip * pixelRatio) + 1)
-      if (rows <= 0) continue
-      ctx.drawImage(layer, 0, from, pixels, rows, -size / 2 + shift, -size / 2 + from / pixelRatio, size, rows / pixelRatio)
-    }
+  if (look.wobble) {
+    // 水越しのゆらぎ。絵全体を、ゆっくり傾けたり伸び縮みさせたりする。
+    // 絵を細切れにしてずらすやり方は、切れ目が横線になって見えたのでやめた
+    const strength = 0.3 + fish.depth * 0.7
+    const phase = fish.id * 1.37
+    const shearX = Math.sin(look.time * 1.3 + phase) * 0.035 * strength
+    const shearY = Math.sin(look.time * 1.1 + phase * 1.9) * 0.025 * strength
+    const stretch = 1 + Math.sin(look.time * 1.7 + phase * 0.7) * 0.018 * strength
+    ctx.transform(stretch, shearY, shearX, 2 - stretch, 0, 0)
   }
+  ctx.drawImage(layer, -size / 2, -size / 2, size, size)
   ctx.restore()
 }
 
