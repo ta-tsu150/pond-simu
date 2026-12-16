@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_BEND, SPINE_POINTS } from './fish'
+import { jointLimit, MAX_BEND, SPINE_POINTS, type Fish } from './fish'
 import { angleDifference, distance } from './geometry'
 import { STEP_SECONDS } from './loop'
 import { createPond, dropFood, koiLength, MAX_PELLETS, PELLET_LIFE, resizePond, stepPond, type Pond } from './pond'
@@ -123,22 +123,52 @@ describe('stepPond', () => {
     const random = createRandom(4)
     const pond = createPond({ width: 375, height: 812, random })
     let sharpest = 0
+    let overLimit = 0
     // エサを何度も落として、急な方向転換をさせる
     run(pond, random, 30, () => {
       if (Math.round(pond.time * 120) % 180 === 0) dropFood(pond, random() * 375, random() * 812)
       for (const fish of pond.fish) {
-        let previous = fish.heading + Math.PI
-        for (let i = 1; i < fish.spine.length; i++) {
-          const ahead = fish.spine[i - 1]
-          const point = fish.spine[i]
-          if (!ahead || !point) throw new Error('spine is short')
-          const direction = Math.atan2(point.y - ahead.y, point.x - ahead.x)
-          sharpest = Math.max(sharpest, Math.abs(angleDifference(previous, direction)))
-          previous = direction
-        }
+        jointBends(fish).forEach((bend, index) => {
+          sharpest = Math.max(sharpest, Math.abs(bend))
+          overLimit = Math.max(overLimit, Math.abs(bend) - jointLimit(index + 1))
+        })
       }
     })
     expect(sharpest).toBeLessThanOrEqual(MAX_BEND + 1e-9)
+    expect(overLimit).toBeLessThanOrEqual(1e-9)
+  })
+
+  it('頭のほうはほとんど曲がらず、尾に近いほど大きくしなる（ミミズのように全身は曲がらない）', () => {
+    const random = createRandom(6)
+    const pond = createPond({ width: 375, height: 812, random })
+    const total = Array.from({ length: SPINE_POINTS - 1 }, () => 0)
+    run(pond, random, 20, () => {
+      if (Math.round(pond.time * 120) % 240 === 0) dropFood(pond, random() * 375, random() * 812)
+      for (const fish of pond.fish) jointBends(fish).forEach((bend, index) => (total[index] = (total[index] ?? 0) + Math.abs(bend)))
+    })
+    const front = (total[0] ?? 0) + (total[1] ?? 0) + (total[2] ?? 0)
+    const back = (total[6] ?? 0) + (total[7] ?? 0) + (total[8] ?? 0)
+    expect(front * 4).toBeLessThan(back)
+  })
+
+  it('エサの手前で口を開け、開いた口で食べる', () => {
+    const random = createRandom(7)
+    const pond = createPond({ width: 375, height: 812, random })
+    dropFood(pond, 187, 406)
+    let mouthWhenEaten = -1
+    let eaten = 0
+    run(pond, random, 8, () => {
+      const total = pond.fish.reduce((sum, fish) => sum + fish.eaten, 0)
+      if (total > eaten) {
+        eaten = total
+        mouthWhenEaten = Math.max(...pond.fish.filter((fish) => fish.gulp > 0.99).map((fish) => fish.mouth))
+      }
+    })
+    expect(eaten).toBe(1)
+    expect(mouthWhenEaten).toBeGreaterThan(0.6)
+    // 食べ終わったら口は閉じる
+    run(pond, random, 3)
+    for (const fish of pond.fish) expect(fish.mouth).toBeLessThan(0.05)
   })
 
   it('食べられなかったエサは、時間がたつと消える', () => {
@@ -161,3 +191,18 @@ describe('resizePond', () => {
     expect(pond.pellets[0]?.x).toBe(375)
   })
 })
+
+/** 背骨の各関節の曲がり（1番目は、泳ぐ向きに対する頭の振れ） */
+function jointBends(fish: Fish): number[] {
+  const bends: number[] = []
+  let previous = fish.heading + Math.PI
+  for (let i = 1; i < fish.spine.length; i++) {
+    const ahead = fish.spine[i - 1]
+    const point = fish.spine[i]
+    if (!ahead || !point) throw new Error('spine is short')
+    const direction = Math.atan2(point.y - ahead.y, point.x - ahead.x)
+    bends.push(angleDifference(previous, direction))
+    previous = direction
+  }
+  return bends
+}

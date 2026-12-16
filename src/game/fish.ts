@@ -2,30 +2,37 @@ import { angleDifference, clamp, distance, type Point } from './geometry'
 import type { KoiPattern } from './koiPattern'
 import { between, type Random } from './random'
 
-/** 背骨の点の数。頭（0番）のあとを残りの点が一定の間隔でついていき、曲がると体がしなる */
+/** 背骨の点の数。0番が鼻先、最後が尾びれの付け根 */
 export const SPINE_POINTS = 10
 
 export interface Fish {
   id: number
-  /** 頭の位置 */
+  /** 鼻先の位置 */
   x: number
   y: number
-  /** 向き（ラジアン） */
+  /** 泳いでいる向き（ラジアン） */
   heading: number
   /** 速さ（px/秒） */
   speed: number
-  /** 体長（px） */
+  /** 鼻先から尾びれの付け根までの長さ（px）。尾びれはこの外に描く */
   length: number
+  /** 体の形。毎ステップ、向き・曲がり・尾の振りから組み立て直す */
   spine: Point[]
-  /** 体をくねらせる波の位相。描画で使う */
+  /** 尾を振る波の位相 */
   swimPhase: number
+  /** 尾を振る強さ。加速するときに強く、惰性で進むときは弱い（0〜1.2くらい） */
+  beat: number
+  /** 曲がっているぶんの体の曲がり（頭から尾までの合計、ラジアン）。正なら左回り */
+  bend: number
   /** ぶらぶら泳ぐときの、向きの揺らぎ */
   wanderAngle: number
   /** エサに気づくまでの秒数。個体ごとに違うので、寄ってくる順番がばらける */
   reaction: number
   /** 追いかけているエサの id */
   targetId: number | null
-  /** 食べた直後の口の動き。1 から 0 へ減る */
+  /** 口の開き（0：閉じている〜1：いっぱいに開いて突き出している） */
+  mouth: number
+  /** 食べてからの余韻。1 から 0 へ減る。そのあいだ口をもぐもぐさせ、えらぶたを動かす */
   gulp: number
   eaten: number
   pattern: KoiPattern
@@ -55,6 +62,12 @@ const CRUISE_TURN = 1.1
 const CHASE_TURN = 3.4
 /** 向きの揺らぎの強さ */
 const WANDER_JITTER = 9
+/** 向きを変えるときの回転の中心。鼻先から体長のこの割合だけ後ろ（重心のあたり）で回る */
+const PIVOT = 0.3
+/** 口を開けはじめる、エサまでの距離（体長に対する倍率） */
+const MOUTH_REACH = 0.45
+/** 口が開いているとき、エサを吸い寄せる距離（体長に対する倍率） */
+const SUCTION_REACH = 0.28
 
 export function createFish(
   id: number,
@@ -64,33 +77,33 @@ export function createFish(
   pattern: KoiPattern,
   random: Random,
 ): Fish {
-  const segment = length / (SPINE_POINTS - 1)
-  const spine = Array.from({ length: SPINE_POINTS }, (_, i) => ({
-    x: start.x - Math.cos(heading) * segment * i,
-    y: start.y - Math.sin(heading) * segment * i,
-  }))
-  return {
+  const fish: Fish = {
     id,
     x: start.x,
     y: start.y,
     heading,
     speed: length * CRUISE_SPEED,
     length,
-    spine,
+    spine: Array.from({ length: SPINE_POINTS }, () => ({ x: start.x, y: start.y })),
     swimPhase: between(random, 0, Math.PI * 2),
+    beat: 0.5,
+    bend: 0,
     wanderAngle: 0,
     reaction: between(random, 0.15, 0.7),
     targetId: null,
+    mouth: 0,
     gulp: 0,
     eaten: 0,
     pattern,
   }
+  poseSpine(fish)
+  return fish
 }
 
 /**
  * 1ステップぶん泳がせる。向かいたい方向をいくつかの力の足し合わせで決め（ステアリング）、
  * そこへ曲がれる角度の上限つきで向きを変える。いきなり向きが変わらないのが、生き物らしさになる。
- * 届いたエサは食べて、食べたエサを返す。
+ * エサが近づくと口を開けて吸い込み、食べたエサを返す。
  */
 export function stepFish(fish: Fish, around: Surroundings, random: Random, seconds: number): Pellet | null {
   const target = chooseTarget(fish, around)
@@ -122,18 +135,56 @@ export function stepFish(fish: Fish, around: Surroundings, random: Random, secon
   // 食べた直後は少しのあいだゆっくりになる
   wantSpeed *= 1 - fish.gulp * 0.6
 
-  const turn = angleDifference(fish.heading, Math.atan2(wantY, wantX))
-  fish.heading += clamp(turn, -turnRate * seconds, turnRate * seconds)
+  const before = fish.heading
+  const turn = clamp(angleDifference(fish.heading, Math.atan2(wantY, wantX)), -turnRate * seconds, turnRate * seconds)
+  fish.heading += turn
+  // 鼻先ではなく重心のあたりを中心に回る。鼻先を中心に回すと、尾が振り子のように大きく振れてしまう
+  const pivot = fish.length * PIVOT
+  fish.x += (Math.cos(fish.heading) - Math.cos(before)) * pivot
+  fish.y += (Math.sin(fish.heading) - Math.sin(before)) * pivot
+
+  // 速くなろうとしているときは尾を強く振り、ゆるめるときは振らずに惰性で進む
+  const accelerating = (wantSpeed - fish.speed) / fish.length
+  const wantBeat = accelerating < -0.08 ? 0.12 : clamp(0.3 + (fish.speed / fish.length) * 0.6 + accelerating * 1.5, 0.2, 1.2)
+  fish.beat += (wantBeat - fish.beat) * Math.min(1, seconds * 3)
   fish.speed += (wantSpeed - fish.speed) * Math.min(1, seconds * 2.5)
 
   fish.x = clamp(fish.x + Math.cos(fish.heading) * fish.speed * seconds, 0, around.width)
   fish.y = clamp(fish.y + Math.sin(fish.heading) * fish.speed * seconds, 0, around.height)
-  followSpine(fish)
 
-  fish.swimPhase += seconds * (3 + (fish.speed / fish.length) * 5)
-  fish.gulp = Math.max(0, fish.gulp - seconds * 1.5)
+  // 曲がっているあいだは、通ってきた弧に沿うように体を曲げる。遅いときに急に向きを変えると、C の字に曲がる
+  const turning = turn / seconds
+  const wantBend = clamp((turning / Math.max(fish.speed / fish.length, 0.35)) * 0.75, -MAX_TURN_BEND, MAX_TURN_BEND)
+  fish.bend += (wantBend - fish.bend) * Math.min(1, seconds * 6)
 
-  if (target && distance(fish, target) < fish.length * 0.14 + 3) {
+  // 尾を振る速さは泳ぐ速さに比例する（1回振るごとに体長の 0.7 倍ほど進む）
+  fish.swimPhase += seconds * Math.PI * 2 * (0.45 + (fish.speed / fish.length) * 1.0)
+  poseSpine(fish)
+
+  return feed(fish, target, seconds)
+}
+
+/** 口の開け閉めと、エサを吸い込んで食べるところ */
+function feed(fish: Fish, target: Pellet | undefined, seconds: number): Pellet | null {
+  const gap = target ? distance(fish, target) : Infinity
+  let wantMouth = 0
+  if (target && gap < fish.length * MOUTH_REACH) {
+    wantMouth = 1
+  } else if (fish.gulp > 0) {
+    // 食べたあと、もぐもぐと2回ほど小さく口を動かす
+    wantMouth = 0.32 * Math.max(0, Math.sin((1 - fish.gulp) * Math.PI * 5 - 1.2))
+  }
+  fish.mouth += (wantMouth - fish.mouth) * Math.min(1, seconds * (wantMouth > fish.mouth ? 12 : 9))
+  fish.gulp = Math.max(0, fish.gulp - seconds * 0.8)
+
+  if (!target) return null
+  // 口が開いていると、近くのエサが水ごと口へ吸い寄せられる
+  if (fish.mouth > 0.5 && gap < fish.length * SUCTION_REACH && gap > 0) {
+    const pull = Math.min(gap, fish.length * 1.4 * fish.mouth * seconds)
+    target.x += ((fish.x - target.x) / gap) * pull
+    target.y += ((fish.y - target.y) / gap) * pull
+  }
+  if (fish.mouth > 0.6 && distance(fish, target) < fish.length * 0.1 + 2) {
     fish.targetId = null
     fish.gulp = 1
     fish.eaten += 1
@@ -190,29 +241,61 @@ function awayFromOthers(fish: Fish, school: Fish[]): [number, number] {
   return [x, y]
 }
 
-/**
- * 背骨の関節1つが曲がれる角度（ラジアン）。これがないと、急に向きを変えたときに体が輪のように丸まってしまう。
- * 関節は9つなので、頭から尾までで最大およそ 115° 曲がる
- */
-export const MAX_BEND = 0.22
+/** 曲がるときの体の曲がりの上限（頭から尾までの合計、ラジアン）。およそ 65° */
+const MAX_TURN_BEND = 1.15
+/** 尾の付け根での、尾の振れ幅（体長に対する割合）。beat が 1 のとき */
+const TAIL_SWING = 0.085
+/** 体をつたう波の長さ（体長に対する割合）。鯉は体長くらいの長さの波が1つ乗る */
+const WAVELENGTH = 1.1
 
-/** 背骨の各点を、一つ前の点から体節の長さだけ離れた位置へ引っぱる。曲がりすぎる関節は戻す */
-function followSpine(fish: Fish): void {
-  const segment = fish.length / (SPINE_POINTS - 1)
-  const head = fish.spine[0]
-  if (!head) return
-  head.x = fish.x
-  head.y = fish.y
-  // 一つ前の体節の向き（後ろ向き）。頭の後ろは、泳いでいる向きの真後ろが基準
-  let previous = fish.heading + Math.PI
-  for (let i = 1; i < fish.spine.length; i++) {
-    const ahead = fish.spine[i - 1]
-    const point = fish.spine[i]
-    if (!ahead || !point) continue
-    const pulled = Math.atan2(point.y - ahead.y, point.x - ahead.x)
-    const direction = previous + clamp(angleDifference(previous, pulled), -MAX_BEND, MAX_BEND)
-    point.x = ahead.x + Math.cos(direction) * segment
-    point.y = ahead.y + Math.sin(direction) * segment
-    previous = direction
+/**
+ * 背骨の関節1つが曲がれる角度（ラジアン）の上限。尾の付け根の関節がこの値で、頭に近い関節ほど小さい。
+ * 魚の頭は硬く、曲がるのは体の後ろ半分。全部の関節を同じだけ曲げると、骨のないミミズのようになる
+ */
+export const MAX_BEND = 0.24
+
+/** i 番目の関節（1〜SPINE_POINTS-1）が曲がれる角度の上限 */
+export function jointLimit(i: number): number {
+  const s = i / (SPINE_POINTS - 1)
+  return MAX_BEND * (0.15 + 0.85 * s * s)
+}
+
+/**
+ * 鼻先の位置と向きから、背骨を組み立てる。体の各所の向きは次の2つの足し合わせ。
+ * - 曲がり（bend）：尾に近いほど大きく効く
+ * - 尾を振る波：頭ではほとんど振れず、尾に近いほど大きく振れる波が、頭から尾へつたわる
+ * 通ってきた道をなぞるのではなく毎回組み立てるので、体はヘビのように道筋をたどらない。
+ */
+function poseSpine(fish: Fish): void {
+  const last = SPINE_POINTS - 1
+  const segment = fish.length / last
+  const swing = TAIL_SWING * fish.beat
+  const k = (Math.PI * 2) / WAVELENGTH
+
+  let point = { x: fish.x, y: fish.y }
+  setSpinePoint(fish, 0, point)
+  // 体節の向きを、まっすぐ後ろ（heading + π）からのずれで表す
+  let relative = 0
+  for (let i = 1; i <= last; i++) {
+    const s = (i - 0.5) / last
+    const turnPart = -fish.bend * s ** 1.6
+    // 横への振れ y(s) = A(s)·sin(k·s − 位相)、A(s) = swing·(0.12 + 0.88·s²)。その傾きを体節の向きにする
+    const amplitude = swing * (0.12 + 0.88 * s * s)
+    const slope = swing * 1.76 * s * Math.sin(k * s - fish.swimPhase) + amplitude * k * Math.cos(k * s - fish.swimPhase)
+    const want = turnPart + Math.atan(slope)
+    relative += clamp(want - relative, -jointLimit(i), jointLimit(i))
+    const direction = fish.heading + Math.PI + relative
+    point = { x: point.x + Math.cos(direction) * segment, y: point.y + Math.sin(direction) * segment }
+    setSpinePoint(fish, i, point)
+  }
+}
+
+function setSpinePoint(fish: Fish, i: number, at: Point): void {
+  const point = fish.spine[i]
+  if (point) {
+    point.x = at.x
+    point.y = at.y
+  } else {
+    fish.spine[i] = { ...at }
   }
 }
