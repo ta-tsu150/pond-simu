@@ -125,10 +125,11 @@ export function createSound(muted: boolean): PondSound {
       const lap = 0.5 + 0.22 * Math.sin(now * 1.37) + 0.16 * Math.sin(now * 0.71 + 1.3) + 0.12 * Math.sin(now * 2.9 + 0.4)
       beds.lap.gain.setTargetAtTime(0.22 * lap, now, 0.12)
       beds.lapFilter.frequency.setTargetAtTime(420 + lap * 260, now, 0.2)
-      // そよ風。ゆっくり吹いたり止んだりする。風が来ると、ごうっと強く高くなる
+      // そよ風。ゆっくり吹いたり止んだりする。風が来ると少し強く高くなる。
+      // 主役は池の水の音なので、風はごく小さなおまけにする（ユーザーの希望）
       const breeze = 0.55 + 0.3 * Math.sin(now * 0.13) + 0.15 * Math.sin(now * 0.31 + 2)
       // スマホのスピーカーは低い音がほとんど出ないので、低すぎない高さまで残す
-      beds.breeze.gain.setTargetAtTime(0.12 * breeze + wind * 0.22, now, 0.5)
+      beds.breeze.gain.setTargetAtTime(0.03 * breeze + wind * 0.06, now, 0.5)
       beds.breezeFilter.frequency.setTargetAtTime(480 + breeze * 260 + wind * 500, now, 0.5)
       beds.rain.gain.setTargetAtTime(rain * 0.1, now, 0.5)
 
@@ -142,8 +143,8 @@ export function createSound(muted: boolean): PondSound {
       }
       // ときどき、岸の草や葉がそよいで「さわさわ」。風が強いほど多い
       if (now >= nextRustle) {
-        nextRustle = now + (5 + Math.random() * 12) / (1 + wind * 3)
-        rustle(audio, panned(audio, master, Math.random() * 2 - 1), noise, now, 0.7 + wind * 0.8)
+        nextRustle = now + (10 + Math.random() * 20) / (1 + wind * 2)
+        rustle(audio, panned(audio, master, Math.random() * 2 - 1), noise, now, 0.3 + wind * 0.3)
       }
       // 雨の日は、ときどき近くでぽつんと雨粒の音
       if (rain > 0 && Math.random() < rain * 0.12) {
