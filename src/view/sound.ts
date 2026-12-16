@@ -3,8 +3,9 @@ import type { PondEvent } from '../game/pond'
 /**
  * 池の音。すべて Web Audio で合成する（音の素材は持ち込まない）。
  * - きっかけの音：エサが落ちる・葉に乗る・葉から落ちる・鯉が食べる・えらの泡・水面近くを泳ぐ鯉
- * - 環境音（ずっと小さく鳴っている）：水面のたぷたぷ、ときどきの泡、そよ風、ときどき葉のさわさわ。
- *   雨と風が来たときは、雨の音と強い風の音が重なる
+ * - 環境音：ときどき岸に水が当たる「ちゃぷ…」、ときどきの泡、ごく小さなそよ風、ときどき葉のさわさわ。
+ *   雨と風が来たときは、雨の音と強い風の音が重なる。
+ *   ずっと鳴らすざーっという水の音は、風や波のように聞こえてしまったのでやめた（ユーザー「サァーササァーという音が大きい」）
  * ブラウザは、人が画面に触れるまで音を出させないので、最初のタップ（unlock）で鳴らせるようにする
  */
 export interface PondSound {
@@ -25,9 +26,6 @@ const MAX_VOICES_PER_MOMENT = 5
 const MOMENT_SECONDS = 0.12
 
 interface Beds {
-  /** 水面のたぷたぷ（音量と高さをゆっくり揺らす） */
-  lap: GainNode
-  lapFilter: BiquadFilterNode
   /** そよ風。風が来ると強く、高くなる */
   breeze: GainNode
   breezeFilter: BiquadFilterNode
@@ -44,6 +42,7 @@ export function createSound(muted: boolean): PondSound {
   let momentStart = 0
   let voices = 0
   let nextBubble = 0
+  let nextLap = 0
   let nextRustle = 0
 
   const shouldRun = () => !isMuted && !hidden
@@ -70,6 +69,7 @@ export function createSound(muted: boolean): PondSound {
     noise = createNoise(audio)
     beds = createBeds(audio, master, noise)
     nextBubble = audio.currentTime + 1.5
+    nextLap = audio.currentTime + 0.8
     nextRustle = audio.currentTime + 6
     sync()
   }
@@ -121,15 +121,23 @@ export function createSound(muted: boolean): PondSound {
     update({ rain, wind }) {
       if (!audio || !beds || !master || !noise || !running()) return
       const now = audio.currentTime
-      // 水面のたぷたぷ。周期のそろわない揺れを重ねて、寄せては返すように強さと高さを変える
-      const lap = 0.5 + 0.22 * Math.sin(now * 1.37) + 0.16 * Math.sin(now * 0.71 + 1.3) + 0.12 * Math.sin(now * 2.9 + 0.4)
-      beds.lap.gain.setTargetAtTime(0.22 * lap, now, 0.12)
-      beds.lapFilter.frequency.setTargetAtTime(420 + lap * 260, now, 0.2)
+      // ときどき、岸に水が当たる「ちゃぷ…ちゃぷ」。1〜3回続けて当たり、2〜7秒あける。
+      // 岸の音なので、左右のどちらかに寄せる
+      if (now >= nextLap) {
+        nextLap = now + 2 + Math.random() * 5
+        const out = panned(audio, master, (Math.random() < 0.5 ? -1 : 1) * (0.4 + Math.random() * 0.6))
+        const count = 1 + Math.floor(Math.random() * 3)
+        let at = now
+        for (let i = 0; i < count; i++) {
+          lapSplash(audio, out, noise, at, (1 - i * 0.25) * (0.7 + Math.random() * 0.3))
+          at += 0.22 + Math.random() * 0.3
+        }
+      }
       // そよ風。ゆっくり吹いたり止んだりする。風が来ると少し強く高くなる。
       // 主役は池の水の音なので、風はごく小さなおまけにする（ユーザーの希望）
       const breeze = 0.55 + 0.3 * Math.sin(now * 0.13) + 0.15 * Math.sin(now * 0.31 + 2)
       // スマホのスピーカーは低い音がほとんど出ないので、低すぎない高さまで残す
-      beds.breeze.gain.setTargetAtTime(0.03 * breeze + wind * 0.06, now, 0.5)
+      beds.breeze.gain.setTargetAtTime(0.015 * breeze + wind * 0.025, now, 0.5)
       beds.breezeFilter.frequency.setTargetAtTime(480 + breeze * 260 + wind * 500, now, 0.5)
       beds.rain.gain.setTargetAtTime(rain * 0.1, now, 0.5)
 
@@ -203,11 +211,8 @@ function createBeds(audio: AudioContext, master: GainNode, noise: AudioBuffer): 
     node.Q.value = q
     return node
   }
-  // 水面：中くらいの高さを、揺らしながら残す（たぷたぷ）。その下に、ごく低い水のこもった音
-  const lap = gain(0)
-  const lapFilter = filter('bandpass', 520, 0.9)
-  loop().connect(lapFilter).connect(lap).connect(master)
-  loop().connect(filter('lowpass', 220, 0.7)).connect(gain(0.12)).connect(master)
+  // 水の中のこもった音。ごく低く小さく（無音にならない程度）。スマホではほとんど聞こえない
+  loop().connect(filter('lowpass', 180, 0.7)).connect(gain(0.05)).connect(master)
   // 風：低い音だけを残した、ごうっという音
   const breeze = gain(0)
   const breezeFilter = filter('lowpass', 600, 0.6)
@@ -215,7 +220,7 @@ function createBeds(audio: AudioContext, master: GainNode, noise: AudioBuffer): 
   // 雨：高めの音を残した、さあっという音
   const rain = gain(0)
   loop().connect(filter('bandpass', 3200, 0.5)).connect(rain).connect(master)
-  return { lap, lapFilter, breeze, breezeFilter, rain }
+  return { breeze, breezeFilter, rain }
 }
 
 /** 左右に振り分ける出口。pan は -1（左）〜 1（右）。広がりすぎないよう弱める */
@@ -259,6 +264,29 @@ function splashNoise(audio: AudioContext, out: AudioNode, noise: AudioBuffer, at
   source.connect(filter).connect(gain).connect(out)
   source.start(at, Math.random() * 1.5)
   source.stop(at + length + 0.02)
+}
+
+/**
+ * 岸に水が当たる「ちゃぷ」。短いしぶきの音（中くらいの高さのノイズ、すぐ消える）と、
+ * 水がくぼむ低めの「ぽ」を重ねる。size は 0〜1 の当たる強さ
+ */
+function lapSplash(audio: AudioContext, out: AudioNode, noise: AudioBuffer, at: number, size: number): void {
+  const source = audio.createBufferSource()
+  source.buffer = noise
+  const filter = audio.createBiquadFilter()
+  filter.type = 'bandpass'
+  filter.frequency.setValueAtTime(1100 + Math.random() * 700, at)
+  filter.frequency.exponentialRampToValueAtTime(700, at + 0.16)
+  filter.Q.value = 1.4
+  const gain = audio.createGain()
+  const length = 0.12 + Math.random() * 0.08
+  gain.gain.setValueAtTime(0.0001, at)
+  gain.gain.exponentialRampToValueAtTime(0.1 * size, at + 0.012)
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + length)
+  source.connect(filter).connect(gain).connect(out)
+  source.start(at, Math.random() * 1.8)
+  source.stop(at + length + 0.02)
+  bloop(audio, out, at + 0.01, 260 + Math.random() * 120, 1.5, 0.09, 0.07 * size)
 }
 
 /** 鯉が水面近くを泳いで水が動く「すうっ」。ゆっくり立ち上がって消える、やわらかい水音 */
