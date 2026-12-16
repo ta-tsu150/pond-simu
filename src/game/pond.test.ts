@@ -256,8 +256,24 @@ describe('音のきっかけ', () => {
     dropFood(pond, 187, 406)
     expect(takeEvents(pond).map((event) => event.kind)).toEqual(['drop'])
     run(pond, random, 10)
-    expect(takeEvents(pond).map((event) => event.kind)).toEqual(['eat'])
+    // 泳いでいるあいだの泡や航跡のイベントも出るが、エサのイベントは食べたときの1つだけ
+    const food = takeEvents(pond).filter((event) => event.kind !== 'bubble' && event.kind !== 'wake')
+    expect(food.map((event) => event.kind)).toEqual(['eat'])
     expect(takeEvents(pond)).toHaveLength(0)
+  })
+
+  it('鯉のえらから泡が出たときと、水面近くを泳いだときにもイベントが出る', () => {
+    const random = createRandom(2)
+    const pond = createPond({ width: 375, height: 812, random, floaters: false })
+    const kinds = new Set<string>()
+    for (let i = 0; i < 6; i++) {
+      dropFood(pond, 100 + i * 30, 300 + i * 40)
+      run(pond, random, 10, () => {
+        for (const event of takeEvents(pond)) kinds.add(event.kind)
+      })
+    }
+    expect(kinds.has('bubble')).toBe(true)
+    expect(kinds.has('wake')).toBe(true)
   })
 
   it('誰も取り出さなくても、イベントは溜まりすぎない', () => {

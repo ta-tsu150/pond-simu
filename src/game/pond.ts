@@ -49,10 +49,11 @@ function plainRipple(x: number, y: number, life: number, radius: number, strengt
 
 /**
  * 池で起きた、音を鳴らすきっかけになること。view が毎フレーム取り出して音にする。
- * drop：エサが水に落ちた／land：エサが睡蓮の葉に乗った／plop：葉の上のエサが水に落ちた／eat：鯉が食べた
+ * drop：エサが水に落ちた／land：エサが睡蓮の葉に乗った／plop：葉の上のエサが水に落ちた／eat：鯉が食べた／
+ * bubble：鯉のえらから泡が出た／wake：鯉が水面近くを泳いで、航跡の波紋が出た
  */
 export interface PondEvent {
-  kind: 'drop' | 'land' | 'plop' | 'eat'
+  kind: 'drop' | 'land' | 'plop' | 'eat' | 'bubble' | 'wake'
   x: number
   y: number
 }
@@ -204,7 +205,10 @@ export function stepPond(pond: Pond, random: Random, seconds: number): void {
     const eaten = stepFish(fish, pond, random, seconds)
     makeWake(pond, fish, seconds)
     // ときどき、えらから泡がこぼれる
-    if (random() < seconds / 9) pond.bubbles.push(...makeBubbles(fish.x, fish.y, 1 + Math.floor(random() * 2), fish.length * 0.05, random))
+    if (random() < seconds / 9) {
+      pond.bubbles.push(...makeBubbles(fish.x, fish.y, 1 + Math.floor(random() * 2), fish.length * 0.05, random))
+      emit(pond, { kind: 'bubble', x: fish.x, y: fish.y })
+    }
     if (!eaten) continue
     pond.pellets = pond.pellets.filter((pellet) => pellet.id !== eaten.id)
     emit(pond, { kind: 'eat', x: fish.x, y: fish.y })
@@ -292,6 +296,7 @@ function makeWake(pond: Pond, fish: Fish, seconds: number): void {
   fish.wake = 0.26
   const strength = 0.35 * (1 - fish.depth / 0.18)
   pond.ripples.push(plainRipple(fish.x, fish.y, 1.1, fish.length * 0.2, strength))
+  emit(pond, { kind: 'wake', x: fish.x, y: fish.y })
 }
 
 /** 画面の大きさが変わったとき。池の外に出たものは内側へ寄せる */

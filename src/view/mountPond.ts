@@ -83,7 +83,7 @@ export function mountPond(canvas: HTMLCanvasElement, options: { muted: boolean; 
       const now = performance.now()
       for (const event of takeEvents(pond)) sound.play(event, pond.width)
       const wind = windAt(pond.weather, pond.time, 1)
-      sound.setWeather(rainStrength(pond.weather), Math.min(1, Math.hypot(wind.x, wind.y) / 0.4))
+      sound.update({ rain: rainStrength(pond.weather), wind: Math.min(1, Math.hypot(wind.x, wind.y) / 0.4) })
       drawPond(ctx, pond, background, { reduceMotion: reduceMotion.matches, pixelRatio, lite: pace(now), daylight: fixedLight ?? pondDaylight(pond.time) })
     },
   )
