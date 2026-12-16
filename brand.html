@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <title>アイコンとリンクのプレビュー画像（開発用）</title>
+    <style>
+      body { font-family: system-ui, 'Segoe UI', 'Hiragino Sans', sans-serif; margin: 0; padding: 16px; line-height: 1.6; background: #2a2f31; color: #eee; }
+      h2 { margin: 2rem 0 0.5rem; font-size: 1.1rem; }
+      .row { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-end; }
+      figure { margin: 0; }
+      figcaption { font-size: 0.85rem; color: #bbb; }
+      canvas { display: block; }
+      canvas.ogp { width: 100%; max-width: 900px; height: auto; }
+    </style>
+  </head>
+  <body>
+    <p>
+      アイコンと、リンクを共有したときのプレビュー画像（1200×630）。開発用で、本番のビルドには含まれない。
+      鯉・水面・睡蓮は、ゲームと同じ描き方で描いている。描き直したら public/ の画像を差し替える（src/dev/brand.ts の説明を参照）。
+    </p>
+    <div id="sheet"></div>
+    <script type="module" src="/src/dev/brand.ts"></script>
+  </body>
+</html>

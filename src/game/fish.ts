@@ -359,7 +359,7 @@ export function jointLimit(i: number): number {
  * - 尾を振る波：頭ではほとんど振れず、尾に近いほど大きく振れる波が、頭から尾へつたわる
  * 通ってきた道をなぞるのではなく毎回組み立てるので、体はヘビのように道筋をたどらない。
  */
-function poseSpine(fish: Fish): void {
+export function poseSpine(fish: Fish): void {
   const last = SPINE_POINTS - 1
   const segment = fish.length / last
   const swing = TAIL_SWING * fish.beat
