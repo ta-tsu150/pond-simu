@@ -1,4 +1,15 @@
 import { createFish, stepFish, type Fish, type Pellet } from './fish'
+import {
+  createLeaves,
+  createLilyPads,
+  makeBubbles,
+  stepBubbles,
+  stepLeaves,
+  stepLilyPads,
+  type Bubble,
+  type Leaf,
+  type LilyPad,
+} from './floaters'
 import { clamp } from './geometry'
 import { createKoiPattern } from './koiPattern'
 import { between, type Random } from './random'
@@ -13,6 +24,8 @@ export interface Ripple {
   radius: number
   /** エサが落ちたときの波紋は二重にする */
   rings: 1 | 2
+  /** 濃さ（1 がいちばん濃い）。航跡の波紋は薄い */
+  strength: number
 }
 
 export interface Pond {
@@ -21,6 +34,9 @@ export interface Pond {
   fish: Fish[]
   pellets: Pellet[]
   ripples: Ripple[]
+  bubbles: Bubble[]
+  pads: LilyPad[]
+  leaves: Leaf[]
   /** 池ができてからの秒数 */
   time: number
   nextId: number
@@ -36,11 +52,29 @@ export interface PondOptions {
   height: number
   random: Random
   koiCount?: number
+  /** 睡蓮の葉と落ち葉を浮かべるか。テストで魚だけを見たいときに外す */
+  floaters?: boolean
 }
 
-export function createPond({ width, height, random, koiCount = 3 }: PondOptions): Pond {
-  const pond: Pond = { width, height, fish: [], pellets: [], ripples: [], time: 0, nextId: 1 }
+export function createPond({ width, height, random, koiCount = 3, floaters = true }: PondOptions): Pond {
+  const pond: Pond = {
+    width,
+    height,
+    fish: [],
+    pellets: [],
+    ripples: [],
+    bubbles: [],
+    pads: [],
+    leaves: [],
+    time: 0,
+    nextId: 1,
+  }
   const length = koiLength(width, height)
+  const nextId = () => pond.nextId++
+  if (floaters) {
+    pond.pads = createLilyPads(width, height, length, random, nextId)
+    pond.leaves = createLeaves(width, height, length, random, nextId)
+  }
   for (let i = 0; i < koiCount; i++) {
     const start = {
       x: between(random, width * 0.2, width * 0.8),
@@ -68,7 +102,7 @@ export function dropFood(pond: Pond, x: number, y: number): Pellet | null {
     age: 0,
   }
   pond.pellets.push(pellet)
-  pond.ripples.push({ x: pellet.x, y: pellet.y, age: 0, life: 1.4, radius: 34, rings: 2 })
+  pond.ripples.push({ x: pellet.x, y: pellet.y, age: 0, life: 1.4, radius: 34, rings: 2, strength: 1 })
   return pellet
 }
 
@@ -85,17 +119,35 @@ export function stepPond(pond: Pond, random: Random, seconds: number): void {
 
   for (const ripple of pond.ripples) ripple.age += seconds
   pond.ripples = pond.ripples.filter((ripple) => ripple.age < ripple.life)
+  pond.bubbles = stepBubbles(pond.bubbles, seconds)
+  stepLilyPads(pond.pads, pond.time, seconds)
+  stepLeaves(pond.leaves, pond.fish, pond.width, pond.height, seconds)
 
   for (const fish of pond.fish) {
     const eaten = stepFish(fish, pond, random, seconds)
+    makeWake(pond, fish, seconds)
+    // ときどき、えらから泡がこぼれる
+    if (random() < seconds / 9) pond.bubbles.push(...makeBubbles(fish.x, fish.y, 1 + Math.floor(random() * 2), fish.length * 0.05, random))
     if (!eaten) continue
     pond.pellets = pond.pellets.filter((pellet) => pellet.id !== eaten.id)
-    pond.ripples.push({ x: fish.x, y: fish.y, age: 0, life: 0.9, radius: fish.length * 0.18, rings: 1 })
+    pond.ripples.push({ x: fish.x, y: fish.y, age: 0, life: 0.9, radius: fish.length * 0.18, rings: 1, strength: 0.8 })
+    pond.bubbles.push(...makeBubbles(fish.x, fish.y, 4 + Math.floor(random() * 4), fish.length * 0.08, random))
   }
+}
+
+/** 水面近くを泳ぐと、鼻先から小さな波紋が続いて、航跡になる */
+function makeWake(pond: Pond, fish: Fish, seconds: number): void {
+  fish.wake -= seconds
+  if (fish.depth > 0.18 || fish.speed < fish.length * 0.3 || fish.wake > 0) return
+  fish.wake = 0.26
+  const strength = 0.35 * (1 - fish.depth / 0.18)
+  pond.ripples.push({ x: fish.x, y: fish.y, age: 0, life: 1.1, radius: fish.length * 0.2, rings: 1, strength })
 }
 
 /** 画面の大きさが変わったとき。池の外に出たものは内側へ寄せる */
 export function resizePond(pond: Pond, width: number, height: number): void {
+  const oldWidth = pond.width
+  const oldHeight = pond.height
   pond.width = width
   pond.height = height
   for (const fish of pond.fish) {
@@ -105,5 +157,14 @@ export function resizePond(pond: Pond, width: number, height: number): void {
   for (const pellet of pond.pellets) {
     pellet.x = clamp(pellet.x, 0, width)
     pellet.y = clamp(pellet.y, 0, height)
+  }
+  for (const leaf of pond.leaves) {
+    leaf.x = clamp(leaf.x, 0, width)
+    leaf.y = clamp(leaf.y, 0, height)
+  }
+  // 睡蓮の葉は、池の大きさに対する位置を保つ
+  for (const pad of pond.pads) {
+    pad.anchorX = (pad.anchorX / Math.max(1, oldWidth)) * width
+    pad.anchorY = (pad.anchorY / Math.max(1, oldHeight)) * height
   }
 }

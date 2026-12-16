@@ -51,11 +51,12 @@ export function mountPond(canvas: HTMLCanvasElement, onFeed: () => void): () => 
   canvas.addEventListener('keydown', onKeyDown)
 
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+  const pace = createPaceWatch()
   const stopLoop = startLoop(
     (seconds) => stepPond(pond, random, seconds),
     () => {
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
-      drawPond(ctx, pond, background, { reduceMotion: reduceMotion.matches, pixelRatio })
+      drawPond(ctx, pond, background, { reduceMotion: reduceMotion.matches, pixelRatio, lite: pace(performance.now()) })
     },
   )
 
@@ -64,6 +65,27 @@ export function mountPond(canvas: HTMLCanvasElement, onFeed: () => void): () => 
     observer.disconnect()
     canvas.removeEventListener('pointerdown', onPointerDown)
     canvas.removeEventListener('keydown', onKeyDown)
+  }
+}
+
+/**
+ * 描くのが端末に重すぎないかを見張る。フレームの間隔の平均が 1/45 秒より長い状態が2秒続いたら、
+ * それ以降は軽くして描く（戻さない。行ったり来たりすると、演出がちらつくため）。
+ * タブを離れたあとの長い間隔は数えない
+ */
+function createPaceWatch(): (now: number) => boolean {
+  let last = 0
+  let average = 1 / 60
+  let slowFor = 0
+  let lite = false
+  return (now) => {
+    const gap = (now - last) / 1000
+    last = now
+    if (lite || gap <= 0 || gap > 0.25) return lite
+    average += (gap - average) * 0.1
+    slowFor = average > 1 / 45 ? slowFor + gap : 0
+    if (slowFor > 2) lite = true
+    return lite
   }
 }
 

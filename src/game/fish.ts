@@ -35,6 +35,8 @@ export interface Fish {
   depth: number
   /** いま目指している深さ。ときどき気ままに変える */
   depthGoal: number
+  /** 次に航跡の波紋を出すまでの秒数（水面近くを泳ぐとき） */
+  wake: number
   /** ぶらぶら泳ぐときの、向きの揺らぎ */
   wanderAngle: number
   /** エサに気づくまでの秒数。個体ごとに違うので、寄ってくる順番がばらける */
@@ -105,6 +107,7 @@ export function createFish(
     peduncle: heading + Math.PI,
     depth: between(random, 0.35, 0.85),
     depthGoal: between(random, 0.35, 0.85),
+    wake: 0,
     wanderAngle: 0,
     reaction: between(random, 0.15, 0.7),
     targetId: null,

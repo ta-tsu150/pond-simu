@@ -60,8 +60,20 @@ export function drawFishShadow(ctx: CanvasRenderingContext2D, fish: Fish): void 
   ctx.restore()
 }
 
-/** 深さに合わせて、水の色に沈めて描く */
-export function drawFishInWater(ctx: CanvasRenderingContext2D, fish: Fish, pixelRatio: number): void {
+export interface WaterLook {
+  pixelRatio: number
+  /** 池の時刻。ゆらぎに使う */
+  time: number
+  /** 水越しに見える姿を、水面の揺れでゆらがせるか */
+  wobble: boolean
+}
+
+/** 水越しに見た姿を横に細切れにして、切れごとに左右へずらす数 */
+const WOBBLE_STRIPS = 14
+
+/** 深さに合わせて、水の色に沈めて描く。深い魚ほど、水面の揺れで姿がゆらいで見える */
+export function drawFishInWater(ctx: CanvasRenderingContext2D, fish: Fish, look: WaterLook): void {
+  const { pixelRatio } = look
   const { scale, tint } = depthLook(fish)
   const center = middle(fish)
   // 体長の 2.2 倍の四角に、尾びれ・胸びれまで収まる
@@ -92,7 +104,21 @@ export function drawFishInWater(ctx: CanvasRenderingContext2D, fish: Fish, pixel
   ctx.translate(center.x, center.y)
   ctx.scale(scale, scale)
   ctx.globalAlpha = 1 - fish.depth * 0.18
-  ctx.drawImage(layer, -size / 2, -size / 2, size, size)
+  const amplitude = look.wobble ? 0.4 + fish.depth * 1.8 : 0
+  if (amplitude === 0) {
+    ctx.drawImage(layer, -size / 2, -size / 2, size, size)
+  } else {
+    const strip = size / WOBBLE_STRIPS
+    for (let k = 0; k < WOBBLE_STRIPS; k++) {
+      const top = k * strip
+      const shift = Math.sin((center.y + top) * 0.05 + look.time * 1.9) * amplitude
+      // 切れ目が見えないよう、少し重ねる。元の絵の外を指すと何も描かない端末（古い Safari）があるので、はみ出さない
+      const from = Math.floor(top * pixelRatio)
+      const rows = Math.min(pixels - from, Math.ceil(strip * pixelRatio) + 1)
+      if (rows <= 0) continue
+      ctx.drawImage(layer, 0, from, pixels, rows, -size / 2 + shift, -size / 2 + from / pixelRatio, size, rows / pixelRatio)
+    }
+  }
   ctx.restore()
 }
 

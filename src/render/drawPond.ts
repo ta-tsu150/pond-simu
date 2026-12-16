@@ -1,12 +1,18 @@
 import { PELLET_LIFE, type Pond, type Ripple } from '../game/pond'
 import { between, createRandom } from '../game/random'
 import { drawFishInWater, drawFishShadow } from './drawFish'
+import { drawBubble, drawFloaterShadows, drawLeaf, drawLilyPad } from './drawFloaters'
 
 export interface DrawOptions {
   /** 「視差効果を減らす」の設定。波紋を控えめにし、水底の光や漂う粒を止める */
   reduceMotion: boolean
   /** Canvas の1px が、画面の何ピクセルか */
   pixelRatio: number
+  /**
+   * 軽くする。端末が描くのに追いつかないとき（view が測って決める）に、
+   * 姿のゆらぎ・水草・水面のきらめき・手前の粒・光の2枚目を省く
+   */
+  lite: boolean
 }
 
 /**
@@ -66,8 +72,10 @@ export function drawPond(ctx: CanvasRenderingContext2D, pond: Pond, background: 
   // 動きを減らす設定では、光と粒を止める
   const time = options.reduceMotion ? 0 : pond.time
 
-  drawCaustics(ctx, pond, time)
+  if (!options.lite) drawWeeds(ctx, pond, time)
+  drawCaustics(ctx, pond, time, options.lite)
 
+  drawFloaterShadows(ctx, pond.pads, pond.leaves)
   // 水面に浮くエサの影
   ctx.fillStyle = 'rgba(4, 20, 26, 0.22)'
   for (const pellet of pond.pellets) {
@@ -80,8 +88,13 @@ export function drawPond(ctx: CanvasRenderingContext2D, pond: Pond, background: 
   drawSpecks(ctx, pond, time, 0)
   // 深い魚から描いて、水面に近い魚が上に重なるようにする
   const fishByDepth = [...pond.fish].sort((a, b) => b.depth - a.depth)
-  for (const fish of fishByDepth) drawFishInWater(ctx, fish, options.pixelRatio)
-  drawSpecks(ctx, pond, time, 1)
+  const wobble = !options.reduceMotion && !options.lite
+  for (const fish of fishByDepth) drawFishInWater(ctx, fish, { pixelRatio: options.pixelRatio, time, wobble })
+  if (!options.lite) drawSpecks(ctx, pond, time, 1)
+
+  // 水面に浮くもの。魚はこの下をくぐる
+  for (const pad of pond.pads) drawLilyPad(ctx, pad, options.pixelRatio)
+  for (const leaf of pond.leaves) drawLeaf(ctx, leaf)
 
   for (const pellet of pond.pellets) {
     // 沈みはじめたら薄くなる
@@ -98,7 +111,101 @@ export function drawPond(ctx: CanvasRenderingContext2D, pond: Pond, background: 
   }
   ctx.globalAlpha = 1
 
+  for (const bubble of pond.bubbles) drawBubble(ctx, bubble)
   for (const ripple of pond.ripples) drawRipple(ctx, ripple, options)
+  drawSurface(ctx, pond, time, options.reduceMotion || options.lite)
+}
+
+/**
+ * 池の底から生える水草。岸に沿っていくつかの株があり、水の動きでゆっくりなびく。
+ * 位置は池の大きさから決まるので、状態を持たない
+ */
+function drawWeeds(ctx: CanvasRenderingContext2D, pond: Pond, time: number): void {
+  const { width, height } = pond
+  const perimeter = (width + height) * 2
+  const clumps = Math.round(perimeter / 170)
+  ctx.lineCap = 'round'
+  for (let c = 0; c < clumps; c++) {
+    // 岸に沿った位置（0〜周長）を、岸の上の点と、池の内側への向きにする
+    let along = hash(c * 3.1) * perimeter
+    let x: number
+    let y: number
+    let inward: number
+    if (along < width) {
+      x = along
+      y = 0
+      inward = Math.PI / 2
+    } else if ((along -= width) < height) {
+      x = width
+      y = along
+      inward = Math.PI
+    } else if ((along -= height) < width) {
+      x = width - along
+      y = height
+      inward = -Math.PI / 2
+    } else {
+      along -= width
+      x = 0
+      y = height - along
+      inward = 0
+    }
+    const strands = 4 + Math.floor(hash(c + 0.5) * 4)
+    const reach = 30 + hash(c + 0.9) * 50
+    // 1つの株は同じ色・太さで、まとめて1回で描く（線を1本ずつ描くと重い）
+    ctx.strokeStyle = `rgba(${28 + Math.round(hash(c) * 20)}, ${72 + Math.round(hash(c * 2) * 24)}, 52, 0.55)`
+    ctx.lineWidth = 2 + hash(c * 5) * 2.5
+    ctx.beginPath()
+    for (let k = 0; k < strands; k++) {
+      const spread = (hash(c * 7 + k) - 0.5) * 1.4
+      const length = reach * (0.6 + hash(c * 11 + k) * 0.6)
+      const sway = Math.sin(time * 0.6 + c * 1.7 + k * 0.6) * 0.25
+      const a = inward + spread
+      const bx = x + Math.cos(a + Math.PI / 2) * (k - strands / 2) * 3
+      const by = y + Math.sin(a + Math.PI / 2) * (k - strands / 2) * 3
+      ctx.moveTo(bx, by)
+      ctx.quadraticCurveTo(
+        bx + Math.cos(a + sway * 0.5) * length * 0.55,
+        by + Math.sin(a + sway * 0.5) * length * 0.55,
+        bx + Math.cos(a + sway) * length,
+        by + Math.sin(a + sway) * length,
+      )
+    }
+    ctx.stroke()
+  }
+}
+
+/** 水面。空の明るさがうっすら映り、ところどころで光がきらりと光る */
+function drawSurface(ctx: CanvasRenderingContext2D, pond: Pond, time: number, still: boolean): void {
+  const { width, height } = pond
+  const sky = ctx.createLinearGradient(0, 0, width * 0.7, height * 0.6)
+  sky.addColorStop(0, 'rgba(235, 245, 255, 0.09)')
+  sky.addColorStop(1, 'rgba(235, 245, 255, 0)')
+  ctx.fillStyle = sky
+  ctx.fillRect(0, 0, width, height)
+  if (still) return
+
+  const count = Math.round(Math.min(36, Math.max(10, (width * height) / 26000)))
+  ctx.save()
+  ctx.globalCompositeOperation = 'lighter'
+  for (let i = 0; i < count; i++) {
+    const a = hash(i + 0.13)
+    const b = hash(i + 0.57)
+    const c = hash(i + 0.91)
+    // ときどき一瞬だけ光る
+    const flash = Math.max(0, Math.sin(time * (0.7 + c * 0.9) + a * 40)) ** 14
+    if (flash < 0.02) continue
+    const x = (a * width + Math.sin(time * 0.2 + i) * 20 + width) % width
+    const y = (b * height + Math.cos(time * 0.17 + i) * 20 + height) % height
+    const size = 2 + c * 3
+    ctx.fillStyle = `rgba(255, 255, 240, ${flash * 0.55})`
+    ctx.beginPath()
+    ctx.ellipse(x, y, size * 1.8, size * 0.5, 0.3, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.beginPath()
+    ctx.ellipse(x, y, size * 0.5, size * 1.2, 0.3, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.restore()
 }
 
 /** 水面の揺れで集まった光が、池の底で網目のように揺らぐ（コースティクス）。模様は1枚作って、2枚を別々に流して重ねる */
@@ -106,7 +213,7 @@ const CAUSTIC_TILE = 200
 let causticTile: HTMLCanvasElement | null = null
 const causticPatterns = new WeakMap<CanvasRenderingContext2D, CanvasPattern>()
 
-function drawCaustics(ctx: CanvasRenderingContext2D, pond: Pond, time: number): void {
+function drawCaustics(ctx: CanvasRenderingContext2D, pond: Pond, time: number, lite: boolean): void {
   let pattern = causticPatterns.get(ctx)
   if (!pattern) {
     causticTile ??= createCausticTile()
@@ -116,10 +223,11 @@ function drawCaustics(ctx: CanvasRenderingContext2D, pond: Pond, time: number): 
   }
   ctx.save()
   ctx.globalCompositeOperation = 'lighter'
-  for (const [scale, vx, vy, alpha, turn] of [
+  const layers = [
     [2.1, 7, 4, 0.06, 0.3],
     [2.9, -5, 6, 0.05, -0.5],
-  ] as const) {
+  ] as const
+  for (const [scale, vx, vy, alpha, turn] of lite ? layers.slice(0, 1) : layers) {
     const span = CAUSTIC_TILE * scale
     ctx.save()
     ctx.globalAlpha = alpha
@@ -207,7 +315,7 @@ function drawRipple(ctx: CanvasRenderingContext2D, ripple: Ripple, options: Draw
   for (let ring = 0; ring < rings; ring++) {
     const radius = ripple.radius * spread * (1 - ring * 0.4)
     if (radius <= 0) continue
-    ctx.strokeStyle = `rgba(220, 245, 240, ${(1 - t) * strength})`
+    ctx.strokeStyle = `rgba(220, 245, 240, ${(1 - t) * strength * ripple.strength})`
     ctx.beginPath()
     ctx.arc(ripple.x, ripple.y, radius, 0, Math.PI * 2)
     ctx.stroke()
