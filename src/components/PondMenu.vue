@@ -372,8 +372,10 @@ function onKeydown(event: KeyboardEvent): void {
 
 .title {
   margin: 0;
-  font-size: 1.15rem;
-  font-weight: 800;
+  font-family: var(--font-hand);
+  font-size: 1.35rem;
+  font-weight: 400;
+  font-synthesis: none;
   line-height: 1.2;
   letter-spacing: 0.02em;
 }
@@ -381,7 +383,9 @@ function onKeydown(event: KeyboardEvent): void {
 .tagline {
   margin: 0.1rem 0 0;
   color: var(--text-muted);
-  font-size: 0.75rem;
+  font-family: var(--font-hand);
+  font-size: 0.85rem;
+  font-synthesis: none;
   letter-spacing: 0.08em;
 }
 

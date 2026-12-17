@@ -208,8 +208,10 @@ function onClick(event: MouseEvent): void {
 }
 
 .title {
-  font-size: clamp(2.75rem, 12vw, 4.75rem);
-  font-weight: 800;
+  font-family: var(--font-hand);
+  font-size: clamp(3.25rem, 14vw, 5.5rem);
+  font-weight: 400;
+  font-synthesis: none;
   line-height: 1.1;
   letter-spacing: 0.02em;
   text-shadow: 0 2px 24px rgba(0, 20, 26, 0.45);
@@ -218,11 +220,13 @@ function onClick(event: MouseEvent): void {
 .tagline {
   margin-top: 0.6rem;
   color: rgba(232, 243, 241, 0.86);
-  font-size: clamp(0.95rem, 4vw, 1.2rem);
-  font-weight: 600;
-  letter-spacing: 0.32em;
+  font-family: var(--font-hand);
+  font-size: clamp(1.1rem, 4.8vw, 1.45rem);
+  font-weight: 400;
+  font-synthesis: none;
+  letter-spacing: 0.2em;
   /* 字間を空けたぶん、右に寄って見えないよう、最後の字のうしろの空きを打ち消す */
-  margin-right: -0.32em;
+  margin-right: -0.2em;
   text-shadow: 0 1px 12px rgba(0, 20, 26, 0.5);
 }
 
@@ -234,7 +238,9 @@ function onClick(event: MouseEvent): void {
   background: rgba(8, 30, 36, 0.35);
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
-  font-size: 0.9rem;
+  font-family: var(--font-hand);
+  font-size: 1rem;
+  font-synthesis: none;
   letter-spacing: 0.18em;
 }
 

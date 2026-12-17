@@ -1,8 +1,22 @@
+/*
+ * タイトルまわりの手書きの文字。夜すがら手書きフォント（てててって作、商用・非商用とも無償、Web・ゲーム・アプリでの利用可）
+ * から、使う文字だけを抜き出したもの（scripts/subset-title-font.py）。ほかの文字は入っていないので、本文には使わない。
+ * 文字がそろうまでは見せない（block）。タイトルは少し遅れて浮かんでくるので、待たされる感じはない
+ */
+@font-face {
+  font-family: 'Yosugara Title';
+  src: url('./assets/fonts/yosugara-title.woff2') format('woff2');
+  font-display: block;
+}
+
 :root {
   --text: #e8f3f1;
   --text-muted: #a9c7c4;
+  --font-base: system-ui, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+  /* 手書きの文字。1本の太さしかないので、太字にしない（ブラウザが勝手に太らせると、線がにじむ） */
+  --font-hand: 'Yosugara Title', var(--font-base);
 
-  font-family: system-ui, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+  font-family: var(--font-base);
   line-height: 1.6;
   color: var(--text);
   /* 池が描かれるまでの一瞬に見える色。水面の深いところと同じ */

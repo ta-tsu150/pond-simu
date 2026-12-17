@@ -148,7 +148,10 @@ async function closeMenu(): Promise<void> {
   border-radius: 999px;
   background: rgba(8, 30, 36, 0.55);
   color: var(--text);
-  font-size: 0.9rem;
+  font-family: var(--font-hand);
+  font-size: 1rem;
+  font-synthesis: none;
+  letter-spacing: 0.06em;
   white-space: nowrap;
   transform: translateX(-50%);
   /* 案内の上をタップしても、池にエサが落ちるように */
