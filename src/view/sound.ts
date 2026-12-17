@@ -103,11 +103,9 @@ export function createSound(muted: boolean): PondSound {
         for (let i = 0; i < count; i++) bloop(audio, out, now + i * (0.04 + Math.random() * 0.06), 900 + Math.random() * 700, 1.7, 0.045, 0.025)
         return
       }
-      if (event.kind === 'wake') {
-        if (Math.random() > 0.3) return
-        swish(audio, panned(audio, master, pan), noise, now, 650 + Math.random() * 250, 0.42, 0.3)
-        return
-      }
+      // 鯉が泳ぐ音は鳴らさない。ノイズで作ると、どう削っても乾いた音か風のような音になり、水の中を泳ぐ感じが
+      // 出なかった（ユーザー）。水の中を泳ぐ魚は、上からはほとんど聞こえない。鯉の気配は、えらの泡の「ぽこっ」だけにする
+      if (event.kind === 'wake') return
       if (!takeVoice(now)) return
       const out = panned(audio, master, pan)
       if (event.kind === 'touch') {
@@ -302,38 +300,6 @@ function lapSplash(audio: AudioContext, out: AudioNode, noise: AudioBuffer, at: 
   source.start(at, Math.random() * 1.8)
   source.stop(at + length + 0.02)
   bloop(audio, out, at + 0.01, 260 + Math.random() * 120, 1.5, 0.09, 0.07 * size)
-}
-
-/**
- * 鯉が水面近くで尾を振って、水がゆれる「ちゃぷ…ゆらっ」。
- * 広い高さのノイズをそのまま鳴らすと、乾いたものがこすれる音になる（ユーザー「水の中を泳いでる感がない」）。
- * 水っぽく聞こえるのは、高さが動く、響きの強い音。そこで、響きの強いフィルターを高いほうから低いほうへ
- * 動かした、こもったノイズ（水がうねる音）に、低めの小さな「ぽこ」を1〜2つ重ねる。高いシャーという成分は切る
- */
-function swish(audio: AudioContext, out: AudioNode, noise: AudioBuffer, at: number, frequency: number, length: number, volume: number): void {
-  const source = audio.createBufferSource()
-  source.buffer = noise
-  const swirl = audio.createBiquadFilter()
-  swirl.type = 'bandpass'
-  swirl.frequency.setValueAtTime(frequency, at)
-  swirl.frequency.exponentialRampToValueAtTime(frequency * 0.55, at + length)
-  swirl.Q.value = 5
-  const muffle = audio.createBiquadFilter()
-  muffle.type = 'lowpass'
-  muffle.frequency.value = 1200
-  muffle.Q.value = 0.5
-  const gain = audio.createGain()
-  gain.gain.setValueAtTime(0.0001, at)
-  gain.gain.exponentialRampToValueAtTime(volume, at + length * 0.3)
-  gain.gain.exponentialRampToValueAtTime(0.0001, at + length)
-  source.connect(swirl).connect(muffle).connect(gain).connect(out)
-  source.start(at, Math.random() * 1.5)
-  source.stop(at + length + 0.02)
-  // 水が尾びれから離れるときの、小さな「ぽこ」
-  const pops = 1 + Math.floor(Math.random() * 2)
-  for (let i = 0; i < pops; i++) {
-    bloop(audio, out, at + length * (0.25 + Math.random() * 0.4), 380 + Math.random() * 280, 1.35, 0.07, volume * 0.22)
-  }
 }
 
 /** 草や葉がそよぐ「さわさわ」。高い音のノイズを、細かく途切れさせながら1秒ほど鳴らす */
