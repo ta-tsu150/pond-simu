@@ -37,6 +37,8 @@ export interface Fish {
   depthGoal: number
   /** 次に航跡の波紋を出すまでの秒数（水面近くを泳ぐとき） */
   wake: number
+  /** 次に泳ぐ音のきっかけを出すまでの秒数 */
+  stroke: number
   /** ぶらぶら泳ぐときの、向きの揺らぎ */
   wanderAngle: number
   /** エサに気づくまでの秒数。個体ごとに違うので、寄ってくる順番がばらける */
@@ -155,6 +157,7 @@ export function createFish(
     depth: between(random, 0.35, 0.85),
     depthGoal: between(random, 0.35, 0.85),
     wake: 0,
+    stroke: between(random, 0.5, 4),
     wanderAngle: 0,
     reaction: between(random, 0.15, 0.7),
     targetId: null,

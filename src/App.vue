@@ -17,6 +17,7 @@ const pondCanvas = useTemplateRef<InstanceType<typeof PondCanvas>>('pondCanvas')
 
 /** タップの処理の中でそのまま音を鳴らせるようにする（あとで呼ぶと、ブラウザに止められる） */
 async function start(point: { x: number; y: number } | null): Promise<void> {
+  if (started.value) return
   pondCanvas.value?.start(point)
   started.value = true
   // キーボードではじめた人は、そのまま Enter やスペースでエサをあげられるように池にフォーカスを移す。

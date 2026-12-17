@@ -279,6 +279,8 @@ function onClick(event: MouseEvent): void {
 
 /* はじめるとき：全体がふわっと薄れ、文字は少し大きくなりながら水に溶けるように消える */
 .intro-leave-active {
+  /* 消えていくあいだのタップは、後ろの池に届ける（もう一度はじめない） */
+  pointer-events: none;
   transition: opacity 1.2s ease;
 }
 

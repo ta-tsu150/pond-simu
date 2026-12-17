@@ -269,13 +269,13 @@ describe('音のきっかけ', () => {
     dropFood(pond, 187, 406)
     expect(takeEvents(pond).map((event) => event.kind)).toEqual(['drop'])
     run(pond, random, 10)
-    // 泳いでいるあいだの泡や航跡のイベントも出るが、エサのイベントは食べたときの1つだけ
-    const food = takeEvents(pond).filter((event) => event.kind !== 'bubble' && event.kind !== 'wake')
+    // 泳いでいるあいだの泡や泳ぐ音のイベントも出るが、エサのイベントは食べたときの1つだけ
+    const food = takeEvents(pond).filter((event) => event.kind !== 'bubble' && event.kind !== 'swim')
     expect(food.map((event) => event.kind)).toEqual(['eat'])
     expect(takeEvents(pond)).toHaveLength(0)
   })
 
-  it('鯉のえらから泡が出たときと、水面近くを泳いだときにもイベントが出る', () => {
+  it('鯉のえらから泡が出たときと、泳いだときにもイベントが出る', () => {
     const random = createRandom(2)
     const pond = createPond({ width: 375, height: 812, random, floaters: false })
     const kinds = new Set<string>()
@@ -286,7 +286,28 @@ describe('音のきっかけ', () => {
       })
     }
     expect(kinds.has('bubble')).toBe(true)
-    expect(kinds.has('wake')).toBe(true)
+    expect(kinds.has('swim')).toBe(true)
+  })
+
+  it('泳ぐ音は、エサを追って勢いよく泳ぐときに多く強く、ぶらぶら泳ぐときは少なく弱い', () => {
+    const count = (feed: boolean) => {
+      const random = createRandom(4)
+      const pond = createPond({ width: 375, height: 812, random, floaters: false })
+      const swims: number[] = []
+      // エサをやるときは、4秒ごとに3粒ずつ（ふつうに遊ぶときくらい）
+      for (let i = 0; i < 12; i++) {
+        if (feed) for (let k = 0; k < 3; k++) dropFood(pond, 80 + ((i * 70 + k * 90) % 220), 200 + ((i * 110 + k * 150) % 420))
+        run(pond, random, 4, () => {
+          for (const event of takeEvents(pond)) if (event.kind === 'swim') swims.push(event.strength ?? 0)
+        })
+      }
+      return { count: swims.length, strength: swims.reduce((sum, value) => sum + value, 0) / Math.max(1, swims.length) }
+    }
+    const calm = count(false)
+    const feeding = count(true)
+    expect(calm.count).toBeGreaterThan(0)
+    expect(feeding.count).toBeGreaterThan(calm.count * 1.5)
+    expect(feeding.strength).toBeGreaterThan(calm.strength)
   })
 
   it('誰も取り出さなくても、イベントは溜まりすぎない', () => {

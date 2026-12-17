@@ -42,4 +42,4 @@ npm run dev
 
 タイトルまわりの手書きの文字には、てててってさんの[夜すがら手書きフォント](https://booth.pm/ja/items/2801268)を使わせていただいています（使う文字だけを抜き出して配信しています）。
 
-鯉が泳ぐ音には、[Pixabay](https://pixabay.com/ja/sound-effects/) の効果音（Pixabay Content License）を、切り分けて並べ替えるなどの加工をして使っています。
+池の水の音・雨・カエルなどの音には、[Pixabay](https://pixabay.com/ja/sound-effects/) の効果音（Pixabay Content License）を、切り分けて並べ替えるなどの加工をして使っています。

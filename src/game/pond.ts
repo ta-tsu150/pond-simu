@@ -51,12 +51,14 @@ function plainRipple(x: number, y: number, life: number, radius: number, strengt
 /**
  * 池で起きた、音を鳴らすきっかけになること。view が毎フレーム取り出して音にする。
  * drop：エサが水に落ちた／land：エサが睡蓮の葉に乗った／plop：葉の上のエサが水に落ちた／eat：鯉が食べた／
- * bubble：鯉のえらから泡が出た／wake：鯉が水面近くを泳いで、航跡の波紋が出た／touch：はじめるときに水面に触れた
+ * bubble：鯉のえらから泡が出た／swim：鯉がひとかきした（strength が強さ）／touch：はじめるときに水面に触れた
  */
 export interface PondEvent {
-  kind: 'drop' | 'land' | 'plop' | 'eat' | 'bubble' | 'wake' | 'touch'
+  kind: 'drop' | 'land' | 'plop' | 'eat' | 'bubble' | 'swim' | 'touch'
   x: number
   y: number
+  /** swim の強さ（0〜1）。速く泳ぐ・急に曲がるほど強く、深いほど弱い */
+  strength?: number
 }
 
 /** 取り出されないまま溜まるイベントの上限。テストのように誰も取り出さないときに、際限なく増えないように */
@@ -219,6 +221,7 @@ export function stepPond(pond: Pond, random: Random, seconds: number): void {
   for (const fish of pond.fish) {
     const eaten = stepFish(fish, pond, random, seconds)
     makeWake(pond, fish, seconds)
+    makeStroke(pond, fish, random, seconds)
     // ときどき、えらから泡がこぼれる
     if (random() < seconds / 9) {
       pond.bubbles.push(...makeBubbles(fish.x, fish.y, 1 + Math.floor(random() * 2), fish.length * 0.05, random))
@@ -317,7 +320,22 @@ function makeWake(pond: Pond, fish: Fish, seconds: number): void {
   fish.wake = 0.26
   const strength = 0.35 * (1 - fish.depth / 0.18)
   pond.ripples.push(plainRipple(fish.x, fish.y, 1.1, fish.length * 0.2, strength))
-  emit(pond, { kind: 'wake', x: fish.x, y: fish.y })
+}
+
+/**
+ * 鯉の泳ぐ音のきっかけ。尾を強く振る（速くなろうとする・エサを追う）か、急に曲がると、ひとかきごとに強い音。
+ * ぶらぶら泳いでいるときも、ときどき小さな音を出す（ユーザー「魚の動きに対して音が少ない」）
+ */
+function makeStroke(pond: Pond, fish: Fish, random: Random, seconds: number): void {
+  fish.stroke -= seconds
+  if (fish.stroke > 0) return
+  const turning = Math.abs(fish.turnSpeed)
+  // ぶらぶら泳ぐときも 1.1 ラジアン/秒までは曲がるので、それより速く曲がるときだけを「急に曲がる」とする
+  const vigorous = fish.beat > 0.6 || turning > 1.5
+  const effort = clamp((fish.beat - 0.3) / 0.8 + Math.max(0, turning - 1.1) * 0.2, 0.15, 1)
+  fish.stroke = vigorous ? between(random, 0.6, 1.2) : between(random, 2.5, 6)
+  const strength = (vigorous ? effort : effort * 0.6) * (1 - fish.depth * 0.6)
+  emit(pond, { kind: 'swim', x: fish.x, y: fish.y, strength })
 }
 
 /** 画面の大きさが変わったとき。池の外に出たものは内側へ寄せる */

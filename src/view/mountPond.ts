@@ -105,8 +105,11 @@ export function mountPond(canvas: HTMLCanvasElement, options: { muted: boolean; 
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
       for (const event of takeEvents(pond)) sound.play(event, pond.width)
       const wind = windAt(pond.weather, pond.time, 1)
-      sound.update({ rain: rainStrength(pond.weather), wind: Math.min(1, Math.hypot(wind.x, wind.y) / 0.4) })
-      drawPond(ctx, pond, background, { reduceMotion: reduceMotion.matches, pixelRatio, detail, daylight: fixedLight ?? pondDaylight(pond.time) })
+      const daylight = fixedLight ?? pondDaylight(pond.time)
+      // 夜らしさは、水底の光の強さから決める（昼 1・夕方 0.45・夜 0.12）。夕方の途中からカエルが鳴きはじめる
+      const night = Math.min(1, Math.max(0, (0.8 - daylight.caustics) / 0.6))
+      sound.update({ rain: rainStrength(pond.weather), wind: Math.min(1, Math.hypot(wind.x, wind.y) / 0.4), night })
+      drawPond(ctx, pond, background, { reduceMotion: reduceMotion.matches, pixelRatio, detail, daylight })
       if (debug) drawDebug(ctx, pace.interval, pace.work, detail)
       work += performance.now() - start
     },
