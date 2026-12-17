@@ -116,11 +116,15 @@ function onClick(event: MouseEvent): void {
 }
 
 /* 一つずつ、少し下からふわっと浮かんでくる */
+/*
+ * 浮かび終わったら、動きの指定を残さない（backwards）。終わったあとも残しておくと、スマホの Safari では
+ * 文字が別の層のまま描かれ続け、しばらくしてぼやけることがあった（「コイにエサやるだけ」で起きた）
+ */
 .mark,
 .title,
 .tagline,
 .prompt {
-  animation: rise 1.4s ease-out both;
+  animation: rise 1.4s ease-out backwards;
 }
 
 .mark {
@@ -132,12 +136,12 @@ function onClick(event: MouseEvent): void {
 }
 
 .tagline {
-  animation-delay: 1.2s;
+  animation: rise-clear 1.4s ease-out 1.2s backwards;
 }
 
 .prompt {
   animation:
-    rise 1.4s ease-out 2s both,
+    rise-clear 1.4s ease-out 2s backwards,
     breathe 3.2s ease-in-out 3.4s infinite;
 }
 
@@ -151,7 +155,20 @@ function onClick(event: MouseEvent): void {
   to {
     opacity: 1;
     transform: none;
-    filter: none;
+    filter: blur(0);
+  }
+}
+
+/* 細い字は、ぼかしから戻すとにじみが残りやすいので、ぼかさずに浮かべる */
+@keyframes rise-clear {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 
@@ -227,7 +244,7 @@ function onClick(event: MouseEvent): void {
   letter-spacing: 0.2em;
   /* 字間を空けたぶん、右に寄って見えないよう、最後の字のうしろの空きを打ち消す */
   margin-right: -0.2em;
-  text-shadow: 0 1px 12px rgba(0, 20, 26, 0.5);
+  text-shadow: 0 1px 4px rgba(0, 20, 26, 0.55);
 }
 
 .prompt {
@@ -235,9 +252,11 @@ function onClick(event: MouseEvent): void {
   padding: 0.55rem 1.4rem;
   border: 1px solid rgba(220, 245, 240, 0.28);
   border-radius: 999px;
-  background: rgba(8, 30, 36, 0.35);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  /*
+   * 後ろをぼかす効果（backdrop-filter）は付けない。明滅する枠に付けると、スマホの Safari で
+   * まわりの文字までにじむことがある。そのぶん、枠の色を少し濃くする
+   */
+  background: rgba(8, 30, 36, 0.5);
   font-family: var(--font-hand);
   font-size: 1rem;
   font-synthesis: none;

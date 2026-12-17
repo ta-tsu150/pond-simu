@@ -14,7 +14,10 @@ import { createRandom } from '../game/random'
 import { drawFish, drawFishShadow } from '../render/drawFish'
 import { drawLilyPad } from '../render/drawFloaters'
 import { createWaterBackground, drawPond } from '../render/drawPond'
+import handFontUrl from '../assets/fonts/yosugara-title.woff2'
 
+/** ゲームのタイトルと同じ手書きの文字（夜すがら手書きフォントから、使う文字だけ抜き出したもの） */
+const HAND = "'Yosugara Title'"
 const SANS = "system-ui, 'Segoe UI', 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP', sans-serif"
 const TITLE = 'pond-simu'
 const TAGLINE = 'コイにエサやるだけ'
@@ -142,13 +145,17 @@ function drawOgp(ctx: CanvasRenderingContext2D): void {
   ctx.shadowBlur = 18
   const left = 72
   const top = 270
-  ctx.font = `800 104px ${SANS}`
-  ctx.fillText(TITLE, left, top)
-  ctx.font = `700 50px ${SANS}`
-  ctx.fillText(TAGLINE, left, top + 88)
+  // タイトルと「コイにエサやるだけ」は、ゲームのタイトル画面と同じ手書きの文字。
+  // 手書きは線が細いので、ぼかした影を小さくして、にじまないようにする。アドレスはこの字体に入っていない文字があるので、ふつうの字体
+  ctx.shadowBlur = 10
+  ctx.font = `128px ${HAND}`
+  ctx.fillText(TITLE, left - 4, top)
+  ctx.font = `58px ${HAND}`
+  ctx.fillText(TAGLINE, left, top + 92)
+  ctx.shadowBlur = 18
   ctx.globalAlpha = 0.7
   ctx.font = `500 22px ${SANS}`
-  ctx.fillText('ta-tsu150.github.io/pond-simu', left, top + 150)
+  ctx.fillText('ta-tsu150.github.io/pond-simu', left, top + 156)
   ctx.restore()
 }
 
@@ -190,7 +197,15 @@ function figure(parent: HTMLElement, canvas: HTMLCanvasElement, caption: string)
   parent.append(box)
 }
 
-if (sheet) {
+/** 手書きの文字を読みこんでから描く（読みこむ前に描くと、ふつうの字体で描かれてしまう） */
+async function loadHandFont(): Promise<void> {
+  const face = new FontFace('Yosugara Title', `url(${handFontUrl})`)
+  document.fonts.add(await face.load())
+}
+
+if (sheet) void loadHandFont().then(() => drawSheet(sheet))
+
+function drawSheet(sheet: HTMLElement): void {
   const iconTitle = document.createElement('h2')
   iconTitle.textContent = 'アイコン'
   sheet.append(iconTitle)
