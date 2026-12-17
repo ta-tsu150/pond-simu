@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { nextTick, ref, useTemplateRef, watch } from 'vue'
 import PondCanvas from './components/PondCanvas.vue'
+import PondMenu from './components/PondMenu.vue'
 import { loadSettings, saveSettings } from './view/settings'
 
 /** 一度エサをあげたら、案内を消す */
@@ -9,6 +10,17 @@ const hasFed = ref(false)
 /** 音を消しているか。次に開いたときも同じにする */
 const muted = ref(loadSettings().muted)
 watch(muted, (value) => saveSettings({ muted: value }))
+
+/** メニューを開いているか。開いているあいだ、後ろの池・ボタンは操作できない（inert） */
+const menuOpen = ref(false)
+const menuButton = useTemplateRef<HTMLButtonElement>('menuButton')
+
+/** 閉じたら、フォーカスをメニューボタンに戻す（キーボードで使う人が迷わないように） */
+async function closeMenu(): Promise<void> {
+  menuOpen.value = false
+  await nextTick()
+  menuButton.value?.focus()
+}
 </script>
 
 <template>
@@ -18,30 +30,24 @@ watch(muted, (value) => saveSettings({ muted: value }))
     </h1>
     <PondCanvas
       :muted="muted"
+      :inert="menuOpen"
       @feed="hasFed = true"
     />
     <button
+      ref="menuButton"
       type="button"
-      class="sound"
-      :aria-label="muted ? '音を出す' : '音を消す'"
-      :aria-pressed="muted"
-      @click="muted = !muted"
+      class="menu-button"
+      aria-label="メニュー"
+      aria-haspopup="dialog"
+      :aria-expanded="menuOpen"
+      :inert="menuOpen"
+      @click="menuOpen = true"
     >
       <svg
         viewBox="0 0 24 24"
         aria-hidden="true"
       >
-        <path
-          d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"
-          fill="currentColor"
-        />
-        <template v-if="muted">
-          <path d="M16 9.5l5 5M21 9.5l-5 5" />
-        </template>
-        <template v-else>
-          <path d="M15.5 9a4.2 4.2 0 0 1 0 6" />
-          <path d="M18 6.5a7.8 7.8 0 0 1 0 11" />
-        </template>
+        <path d="M5 7.5h14M5 12h14M5 16.5h14" />
       </svg>
     </button>
     <p
@@ -51,6 +57,11 @@ watch(muted, (value) => saveSettings({ muted: value }))
       <!-- 改行が空白になって「タップして エサ」と間が空かないよう、1行に書く -->
       <span class="hint-touch">水面をタップして</span><span class="hint-mouse">水面をクリックして</span>エサをあげよう
     </p>
+    <PondMenu
+      v-model:muted="muted"
+      :open="menuOpen"
+      @close="closeMenu"
+    />
   </main>
 </template>
 
@@ -61,7 +72,7 @@ watch(muted, (value) => saveSettings({ muted: value }))
   overflow: hidden;
 }
 
-.sound {
+.menu-button {
   position: absolute;
   top: calc(0.75rem + env(safe-area-inset-top));
   right: calc(0.75rem + env(safe-area-inset-right));
@@ -78,7 +89,7 @@ watch(muted, (value) => saveSettings({ muted: value }))
   -webkit-tap-highlight-color: transparent;
 }
 
-.sound svg {
+.menu-button svg {
   width: 1.4rem;
   height: 1.4rem;
   fill: none;
@@ -87,7 +98,7 @@ watch(muted, (value) => saveSettings({ muted: value }))
   stroke-linecap: round;
 }
 
-.sound:focus-visible {
+.menu-button:focus-visible {
   outline: 2px solid rgba(220, 245, 240, 0.9);
   outline-offset: 2px;
 }
