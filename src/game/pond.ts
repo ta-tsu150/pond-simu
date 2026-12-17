@@ -1,3 +1,4 @@
+import { createVisits, noteMeal, stepVisits, type Visits } from './visitors'
 import { createFish, PELLET_LIFE, pelletDepth, pelletSoak, stepFish, type Fish, type Pellet } from './fish'
 import {
   createLeaves,
@@ -83,6 +84,8 @@ export interface Pond {
   pads: LilyPad[]
   leaves: Leaf[]
   weather: Weather
+  /** エサにつられて来る鯉・放っておくと帰る鯉（src/game/visitors.ts） */
+  visits: Visits
   events: PondEvent[]
   /** 池ができてからの秒数 */
   time: number
@@ -113,6 +116,7 @@ export function createPond({ width, height, random, koiCount = 3, floaters = tru
     pads: [],
     leaves: [],
     weather: { kind: 'calm', time: 0, length: Infinity, windAngle: 0 },
+    visits: createVisits(),
     events: [],
     time: 0,
     nextId: 1,
@@ -221,6 +225,7 @@ export function stepPond(pond: Pond, random: Random, seconds: number): void {
       emit(pond, { kind: 'bubble', x: fish.x, y: fish.y })
     }
     if (!eaten) continue
+    noteMeal(pond.visits)
     pond.pellets = pond.pellets.filter((pellet) => pellet.id !== eaten.id)
     emit(pond, { kind: 'eat', x: fish.x, y: fish.y })
     pond.ripples.push(plainRipple(fish.x, fish.y, 0.9, fish.length * 0.18, 0.8))
@@ -228,6 +233,11 @@ export function stepPond(pond: Pond, random: Random, seconds: number): void {
     // 水面で口を開けて吸いこむので、まわりの水が動いて、近くの葉が揺れる
     splash(pond.pads, pond.leaves, fish.x, fish.y, fish.length * 0.9, 26)
   }
+
+  const length = koiLength(pond.width, pond.height)
+  const visits = stepVisits(pond.visits, pond.fish, pond, length, () => pond.nextId++, random, seconds)
+  pond.fish = visits.fish
+  if (visits.arrived) pond.fish.push(visits.arrived)
 }
 
 /**
@@ -317,6 +327,8 @@ export function resizePond(pond: Pond, width: number, height: number): void {
   pond.width = width
   pond.height = height
   for (const fish of pond.fish) {
+    // 池の外との行き来の途中の鯉は、岸の外にいてよい
+    if (fish.travel) continue
     fish.x = clamp(fish.x, 0, width)
     fish.y = clamp(fish.y, 0, height)
   }

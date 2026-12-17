@@ -49,6 +49,20 @@ export interface Fish {
   gulp: number
   eaten: number
   pattern: KoiPattern
+  /** はじめからいる鯉。この鯉は帰らない。エサにつられてあとから来た鯉は false */
+  resident: boolean
+  /** 池の外から入ってくる途中か、外へ帰っていく途中なら、その行き先。ふだんは null */
+  travel: Travel | null
+}
+
+/**
+ * 池の外との行き来。arriving は外から入ってくるところで、池の内側に入りきったら終わる。
+ * leaving は岸の外へ帰っていくところ。帰る途中でもエサに気づいたら、引き返してくる
+ */
+export interface Travel {
+  kind: 'arriving' | 'leaving'
+  x: number
+  y: number
 }
 
 export interface Pellet {
@@ -148,6 +162,8 @@ export function createFish(
     gulp: 0,
     eaten: 0,
     pattern,
+    resident: true,
+    travel: null,
   }
   poseSpine(fish)
   return fish
@@ -168,10 +184,24 @@ export function stepFish(fish: Fish, around: Surroundings, random: Random, secon
   wantX += Math.cos(fish.heading + fish.wanderAngle) * 0.8
   wantY += Math.sin(fish.heading + fish.wanderAngle) * 0.8
 
-  const [edgeX, edgeY] = awayFromEdges(fish, around)
+  // 帰る途中でもエサに気づいたら、引き返してくる（エサへはふだんどおり寄っていく。行き先は池の真ん中にしておき、
+  // 岸ぎわのエサを行き先にして、岸の外で回り続けないようにする）
+  if (target && fish.travel?.kind === 'leaving') fish.travel = { kind: 'arriving', x: around.width / 2, y: around.height / 2 }
+  // 池の外との行き来の途中は、岸から押し戻されず、行き先へ向かう
+  if (fish.travel) {
+    const gap = distance(fish, fish.travel)
+    if (gap > 0) {
+      wantX += ((fish.travel.x - fish.x) / gap) * 2.5
+      wantY += ((fish.travel.y - fish.y) / gap) * 2.5
+    }
+  } else {
+    const [edgeX, edgeY] = awayFromEdges(fish, around)
+    wantX += edgeX
+    wantY += edgeY
+  }
   const [apartX, apartY] = awayFromOthers(fish, around.fish)
-  wantX += edgeX + apartX
-  wantY += edgeY + apartY
+  wantX += apartX
+  wantY += apartY
 
   let wantSpeed = fish.length * CRUISE_SPEED
   let turnRate = CRUISE_TURN
@@ -205,8 +235,15 @@ export function stepFish(fish: Fish, around: Surroundings, random: Random, secon
   fish.beat += (wantBeat - fish.beat) * Math.min(1, seconds * 3)
   fish.speed += (wantSpeed - fish.speed) * Math.min(1, seconds * 2.5)
 
-  fish.x = clamp(fish.x + Math.cos(fish.heading) * fish.speed * seconds, 0, around.width)
-  fish.y = clamp(fish.y + Math.sin(fish.heading) * fish.speed * seconds, 0, around.height)
+  fish.x += Math.cos(fish.heading) * fish.speed * seconds
+  fish.y += Math.sin(fish.heading) * fish.speed * seconds
+  if (!fish.travel) {
+    fish.x = clamp(fish.x, 0, around.width)
+    fish.y = clamp(fish.y, 0, around.height)
+  } else if (fish.travel.kind === 'arriving' && isWellInside(fish, around)) {
+    // 入りきったら、ふだんどおり池の中を泳ぐ
+    fish.travel = null
+  }
 
   // 曲がっているあいだは、通ってきた弧に沿うように体を曲げる。遅いときに急に向きを変えると、C の字に曲がる
   const wantBend = clamp((fish.turnSpeed / Math.max(fish.speed / fish.length, 0.35)) * 0.75, -MAX_TURN_BEND, MAX_TURN_BEND)
@@ -303,6 +340,12 @@ function chooseTarget(fish: Fish, around: Surroundings): Pellet | undefined {
   }
   fish.targetId = nearest?.id ?? null
   return nearest
+}
+
+/** 体が岸から十分に内側に入ったか。入ってくる鯉は、ここまで来たらふだんの泳ぎに戻る */
+function isWellInside(fish: Fish, around: Surroundings): boolean {
+  const margin = Math.min(fish.length * 0.9, around.width / 3, around.height / 3)
+  return fish.x > margin && fish.x < around.width - margin && fish.y > margin && fish.y < around.height - margin
 }
 
 /** 岸に近づくほど強く、池の内側へ押し戻す */
