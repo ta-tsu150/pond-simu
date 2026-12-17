@@ -1,11 +1,30 @@
 <script setup lang="ts">
 import { nextTick, ref, useTemplateRef, watch } from 'vue'
 import PondCanvas from './components/PondCanvas.vue'
+import PondIntro from './components/PondIntro.vue'
 import PondMenu from './components/PondMenu.vue'
 import { loadSettings, saveSettings } from './view/settings'
 
 /** 一度エサをあげたら、案内を消す */
 const hasFed = ref(false)
+
+/**
+ * タイトルのタップで池に入ったか。入るまでは、池・メニュー・案内を触れないようにする。
+ * 入ったタップで音も鳴りはじめる（ブラウザは人が触れるまで音を出させない）
+ */
+const started = ref(false)
+const pondCanvas = useTemplateRef<InstanceType<typeof PondCanvas>>('pondCanvas')
+
+/** タップの処理の中でそのまま音を鳴らせるようにする（あとで呼ぶと、ブラウザに止められる） */
+async function start(point: { x: number; y: number } | null): Promise<void> {
+  pondCanvas.value?.start(point)
+  started.value = true
+  // キーボードではじめた人は、そのまま Enter やスペースでエサをあげられるように池にフォーカスを移す。
+  // タップではじめたときは移さない（移すと、池のまわりにフォーカスの枠が出る）
+  if (point) return
+  await nextTick()
+  pondCanvas.value?.focus()
+}
 
 /** 音を消しているか。次に開いたときも同じにする */
 const muted = ref(loadSettings().muted)
@@ -29,18 +48,20 @@ async function closeMenu(): Promise<void> {
       pond-simu
     </h1>
     <PondCanvas
+      ref="pondCanvas"
       :muted="muted"
-      :inert="menuOpen"
+      :inert="!started || menuOpen"
       @feed="hasFed = true"
     />
     <button
       ref="menuButton"
       type="button"
       class="menu-button"
+      :class="{ 'is-waiting': !started }"
       aria-label="メニュー"
       aria-haspopup="dialog"
       :aria-expanded="menuOpen"
-      :inert="menuOpen"
+      :inert="!started || menuOpen"
       @click="menuOpen = true"
     >
       <svg
@@ -52,11 +73,16 @@ async function closeMenu(): Promise<void> {
     </button>
     <p
       class="hint"
-      :class="{ 'is-hidden': hasFed }"
+      :class="{ 'is-hidden': !started || hasFed }"
+      :aria-hidden="!started || hasFed"
     >
       <!-- 改行が空白になって「タップして エサ」と間が空かないよう、1行に書く -->
       <span class="hint-touch">水面をタップして</span><span class="hint-mouse">水面をクリックして</span>エサをあげよう
     </p>
+    <PondIntro
+      :open="!started"
+      @start="start"
+    />
     <PondMenu
       v-model:muted="muted"
       :open="menuOpen"
@@ -87,6 +113,16 @@ async function closeMenu(): Promise<void> {
   color: var(--text);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+}
+
+.menu-button {
+  transition: opacity 0.8s ease 0.6s;
+}
+
+/* タイトルが出ているあいだは隠し、池に入ったら少し遅れてふわっと出す */
+.menu-button.is-waiting {
+  opacity: 0;
+  transition: none;
 }
 
 .menu-button svg {
@@ -122,6 +158,11 @@ async function closeMenu(): Promise<void> {
 
 .hint.is-hidden {
   opacity: 0;
+}
+
+/* 池に入ったときは、タイトルが消えるのを待ってから出す（消えるときは待たない） */
+.hint:not(.is-hidden) {
+  transition-delay: 1s;
 }
 
 .hint-mouse {

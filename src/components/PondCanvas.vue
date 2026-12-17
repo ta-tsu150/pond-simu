@@ -17,6 +17,12 @@ watch(
   (muted) => control?.setMuted(muted),
 )
 onBeforeUnmount(() => control?.stop())
+
+defineExpose({
+  /** はじめるタップの処理の中で呼ぶ（音を鳴らせるのは、人が触れたその瞬間だけ） */
+  start: (point: { x: number; y: number } | null) => control?.start(point),
+  focus: () => canvas.value?.focus(),
+})
 </script>
 
 <template>

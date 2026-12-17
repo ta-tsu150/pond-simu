@@ -50,10 +50,10 @@ function plainRipple(x: number, y: number, life: number, radius: number, strengt
 /**
  * 池で起きた、音を鳴らすきっかけになること。view が毎フレーム取り出して音にする。
  * drop：エサが水に落ちた／land：エサが睡蓮の葉に乗った／plop：葉の上のエサが水に落ちた／eat：鯉が食べた／
- * bubble：鯉のえらから泡が出た／wake：鯉が水面近くを泳いで、航跡の波紋が出た
+ * bubble：鯉のえらから泡が出た／wake：鯉が水面近くを泳いで、航跡の波紋が出た／touch：はじめるときに水面に触れた
  */
 export interface PondEvent {
-  kind: 'drop' | 'land' | 'plop' | 'eat' | 'bubble' | 'wake'
+  kind: 'drop' | 'land' | 'plop' | 'eat' | 'bubble' | 'wake' | 'touch'
   x: number
   y: number
 }
@@ -165,6 +165,17 @@ export function dropFood(pond: Pond, x: number, y: number): Pellet | null {
   pond.ripples.push(dropRipple(pellet))
   splash(pond.pads, pond.leaves, pellet.x, pellet.y, 45, 8)
   return pellet
+}
+
+/**
+ * はじめるときに、指先でそっと水面に触れる。エサは落とさず、大きくゆっくりした波紋が広がり、近くの葉が少し揺れる
+ */
+export function touchWater(pond: Pond, x: number, y: number): void {
+  const at = { x: clamp(x, 0, pond.width), y: clamp(y, 0, pond.height) }
+  const radius = koiLength(pond.width, pond.height) * 1.4
+  pond.ripples.push({ ...plainRipple(at.x, at.y, 3.2, radius, 0.85), rings: 3, gap: 0.45 })
+  splash(pond.pads, pond.leaves, at.x, at.y, radius * 0.8, 5)
+  emit(pond, { kind: 'touch', x: at.x, y: at.y })
 }
 
 export function stepPond(pond: Pond, random: Random, seconds: number): void {

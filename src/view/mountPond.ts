@@ -1,7 +1,7 @@
 import { daylightAt, pondDaylight } from '../game/daylight'
 import { startLoop } from '../game/loop'
 import { createPace, watchPace } from '../game/pace'
-import { createPond, dropFood, resizePond, stepPond, takeEvents } from '../game/pond'
+import { createPond, dropFood, resizePond, stepPond, takeEvents, touchWater } from '../game/pond'
 import { createRandom } from '../game/random'
 import { RAMP_SECONDS, rainStrength, startWeather, windAt } from '../game/weather'
 import { createWaterBackground, drawPond } from '../render/drawPond'
@@ -11,6 +11,11 @@ import { createSound } from './sound'
 const MAX_PIXEL_RATIO = 2
 
 export interface PondControl {
+  /**
+   * はじめるタップで呼ぶ。音を鳴らせるようにし、触れたところ（画面の座標。なければ池の真ん中）に波紋を広げる。
+   * ブラウザは人が触れたときにしか音を出させないので、タップの処理の中でそのまま呼ぶ
+   */
+  start(point: { x: number; y: number } | null): void
   setMuted(muted: boolean): void
   /** 止めて、つないだものをすべて外す */
   stop(): void
@@ -21,7 +26,7 @@ export interface PondControl {
  */
 export function mountPond(canvas: HTMLCanvasElement, options: { muted: boolean; onFeed: () => void }): PondControl {
   const ctx = canvas.getContext('2d')
-  if (!ctx) return { setMuted: () => {}, stop: () => {} }
+  if (!ctx) return { start: () => {}, setMuted: () => {}, stop: () => {} }
   const sound = createSound(options.muted)
 
   const random = createRandom(randomSeed())
@@ -108,6 +113,13 @@ export function mountPond(canvas: HTMLCanvasElement, options: { muted: boolean; 
   )
 
   return {
+    start: (point) => {
+      sound.unlock()
+      const box = canvas.getBoundingClientRect()
+      const x = point ? point.x - box.left : pond.width / 2
+      const y = point ? point.y - box.top : pond.height / 2
+      touchWater(pond, x, y)
+    },
     setMuted: (muted) => sound.setMuted(muted),
     stop: () => {
       stopLoop()

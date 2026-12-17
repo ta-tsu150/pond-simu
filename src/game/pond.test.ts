@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { jointLimit, MAX_BEND, SPINE_POINTS, type Fish } from './fish'
 import { angleDifference, distance } from './geometry'
 import { STEP_SECONDS } from './loop'
-import { createPond, dropFood, koiLength, MAX_PELLETS, PELLET_LIFE, pelletDepth, pelletSoak, resizePond, stepPond, takeEvents, type Pond } from './pond'
+import { createPond, dropFood, koiLength, MAX_PELLETS, PELLET_LIFE, pelletDepth, pelletSoak, resizePond, stepPond, takeEvents, touchWater, type Pond } from './pond'
 import { createRandom, type Random } from './random'
 
 function run(pond: Pond, random: Random, seconds: number, each?: () => void): void {
@@ -246,6 +246,19 @@ describe('stepPond', () => {
     expect(pond.pellets).not.toContain(pellet)
     expect(foodDepth).toBeGreaterThan(0.1)
     expect(Math.abs(depthWhenEaten - foodDepth)).toBeLessThan(0.25)
+  })
+})
+
+describe('touchWater', () => {
+  it('はじめるときに水面に触れると、波紋が広がって音のきっかけが出るが、エサは落ちない', () => {
+    const random = createRandom(4)
+    const pond = createPond({ width: 375, height: 812, random, floaters: false })
+    takeEvents(pond)
+    touchWater(pond, 200, 400)
+    expect(pond.pellets).toHaveLength(0)
+    expect(pond.ripples).toHaveLength(1)
+    expect(pond.ripples[0]!.rings).toBe(3)
+    expect(takeEvents(pond)).toEqual([{ kind: 'touch', x: 200, y: 400 }])
   })
 })
 

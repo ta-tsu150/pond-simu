@@ -47,6 +47,11 @@ export function createSound(muted: boolean): PondSound {
 
   const shouldRun = () => !isMuted && !hidden
   const running = () => audio !== null && audio.state === 'running' && shouldRun()
+  /**
+   * きっかけの音を鳴らしてよいか。作ったばかりの音は、ブラウザが鳴らす準備（resume）を終えるまで少し待たされる。
+   * そのあいだに予約した音は、準備が終わったところで鳴るので、はじめるタップの音を取りこぼさない
+   */
+  const playable = () => audio !== null && audio.state !== 'closed' && shouldRun()
   const sync = () => {
     if (!audio) return
     if (shouldRun()) void audio.resume()
@@ -61,10 +66,10 @@ export function createSound(muted: boolean): PondSound {
     if (isMuted) return
     preferAmbient()
     audio = new AudioContext()
+    // はじめるタップの音がすぐ聞こえるよう、全体の大きさは最初から上げておく。
+    // 環境音のほうは、それぞれ 0 からゆっくり上がる（いきなり大きく聞こえない）
     master = audio.createGain()
-    master.gain.value = 0
-    // 鳴りはじめは、環境音がいきなり大きく聞こえないよう、2秒かけて上げる
-    master.gain.setTargetAtTime(0.8, audio.currentTime, 0.7)
+    master.gain.value = 0.8
     master.connect(audio.destination)
     noise = createNoise(audio)
     beds = createBeds(audio, master, noise)
@@ -87,7 +92,7 @@ export function createSound(muted: boolean): PondSound {
   return {
     unlock,
     play(event, width) {
-      if (!audio || !master || !noise || !running()) return
+      if (!audio || !master || !noise || !playable()) return
       const now = audio.currentTime
       const pan = width > 0 ? (event.x / width) * 2 - 1 : 0
       const vary = 0.9 + Math.random() * 0.2
@@ -105,6 +110,14 @@ export function createSound(muted: boolean): PondSound {
       }
       if (!takeVoice(now)) return
       const out = panned(audio, master, pan)
+      if (event.kind === 'touch') {
+        // はじめるときの「ぽちゃん…」。深めの音に、澄んだ高い響きが少し遅れて重なる
+        bloop(audio, out, now, 330, 1.7, 0.32, 0.26)
+        bloop(audio, out, now + 0.09, 760, 1.4, 0.5, 0.05)
+        bloop(audio, out, now + 0.22, 1140, 1.3, 0.6, 0.025)
+        splashNoise(audio, out, noise, now, 1600, 0.08, 0.05)
+        return
+      }
       if (event.kind === 'drop') {
         bloop(audio, out, now, 620 * vary, 2.1, 0.16, 0.32)
         splashNoise(audio, out, noise, now, 2600, 0.05, 0.07)
@@ -212,7 +225,9 @@ function createBeds(audio: AudioContext, master: GainNode, noise: AudioBuffer): 
     return node
   }
   // 水の中のこもった音。ごく低く小さく（無音にならない程度）。スマホではほとんど聞こえない
-  loop().connect(filter('lowpass', 180, 0.7)).connect(gain(0.05)).connect(master)
+  const murmur = gain(0)
+  murmur.gain.setTargetAtTime(0.05, audio.currentTime, 1)
+  loop().connect(filter('lowpass', 180, 0.7)).connect(murmur).connect(master)
   // 風：低い音だけを残した、ごうっという音
   const breeze = gain(0)
   const breezeFilter = filter('lowpass', 600, 0.6)
