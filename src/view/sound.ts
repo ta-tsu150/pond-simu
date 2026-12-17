@@ -1,7 +1,9 @@
 import type { PondEvent } from '../game/pond'
+import swimUrl from '../assets/sounds/swim.mp3'
 
 /**
- * 池の音。すべて Web Audio で合成する（音の素材は持ち込まない）。
+ * 池の音。ほとんどは Web Audio で合成する。鯉が泳ぐ音だけは、合成では水の中の感じが出なかったので、
+ * 録音（Pixabay の効果音を加工した src/assets/sounds/swim.mp3、scripts/make-swim-sound.py）の切れ端を鳴らす。
  * - きっかけの音：エサが落ちる・葉に乗る・葉から落ちる・鯉が食べる・えらの泡・水面近くを泳ぐ鯉
  * - 環境音：ときどき岸に水が当たる「ちゃぷ…」、ときどきの泡、ごく小さなそよ風、ときどき葉のさわさわ。
  *   雨と風が来たときは、雨の音と強い風の音が重なる。
@@ -44,6 +46,9 @@ export function createSound(muted: boolean): PondSound {
   let nextBubble = 0
   let nextLap = 0
   let nextRustle = 0
+  /** 鯉が泳ぐ音の録音。はじめるタップのあとで読みこむ。読みこむまでは鳴らさない */
+  let swim: AudioBuffer | null = null
+  let nextSwim = 0
 
   const shouldRun = () => !isMuted && !hidden
   const running = () => audio !== null && audio.state === 'running' && shouldRun()
@@ -76,7 +81,21 @@ export function createSound(muted: boolean): PondSound {
     nextBubble = audio.currentTime + 1.5
     nextLap = audio.currentTime + 0.8
     nextRustle = audio.currentTime + 6
+    loadSwim(audio)
     sync()
+  }
+
+  /** 泳ぐ音を読みこむ。池が見えるまでの早さに響かないよう、はじめるタップのあとに読む。失敗したら鳴らさないだけ */
+  const loadSwim = (context: AudioContext) => {
+    fetch(swimUrl)
+      .then((response) => response.arrayBuffer())
+      .then((data) => context.decodeAudioData(data))
+      .then(
+        (buffer) => {
+          swim = buffer
+        },
+        () => undefined,
+      )
   }
 
   /** 一度にたくさん鳴りそうなときは、間引く */
@@ -103,9 +122,15 @@ export function createSound(muted: boolean): PondSound {
         for (let i = 0; i < count; i++) bloop(audio, out, now + i * (0.04 + Math.random() * 0.06), 900 + Math.random() * 700, 1.7, 0.045, 0.025)
         return
       }
-      // 鯉が泳ぐ音は鳴らさない。ノイズで作ると、どう削っても乾いた音か風のような音になり、水の中を泳ぐ感じが
-      // 出なかった（ユーザー）。水の中を泳ぐ魚は、上からはほとんど聞こえない。鯉の気配は、えらの泡の「ぽこっ」だけにする
-      if (event.kind === 'wake') return
+      // 鯉が水面近くを泳ぐ音。録音のどこか1〜2秒を、高さを少し変えて鳴らす。続けて鳴らさず、ときどきにする。
+      // 大きさは、山で約 -27〜-37dB（岸のちゃぷより少し小さい）、続くところで約 -45〜-51dB
+      if (event.kind === 'wake') {
+        if (!swim || now < nextSwim) return
+        const length = 1 + Math.random() * 1.2
+        playSlice(audio, panned(audio, master, pan * 0.7), swim, now, length, 0.9 + Math.random() * 0.2, 0.2 + Math.random() * 0.08)
+        nextSwim = now + length + 1.5 + Math.random() * 4
+        return
+      }
       if (!takeVoice(now)) return
       const out = panned(audio, master, pan)
       if (event.kind === 'touch') {
@@ -300,6 +325,22 @@ function lapSplash(audio: AudioContext, out: AudioNode, noise: AudioBuffer, at: 
   source.start(at, Math.random() * 1.8)
   source.stop(at + length + 0.02)
   bloop(audio, out, at + 0.01, 260 + Math.random() * 120, 1.5, 0.09, 0.07 * size)
+}
+
+/** 録音のどこか length 秒を、ゆっくり大きくして、ゆっくり消しながら鳴らす。rate で高さ（と速さ）を少し変える */
+function playSlice(audio: AudioContext, out: AudioNode, buffer: AudioBuffer, at: number, length: number, rate: number, volume: number): void {
+  const source = audio.createBufferSource()
+  source.buffer = buffer
+  source.playbackRate.value = rate
+  const gain = audio.createGain()
+  gain.gain.setValueAtTime(0.0001, at)
+  gain.gain.exponentialRampToValueAtTime(volume, at + length * 0.3)
+  gain.gain.setValueAtTime(volume, at + length * 0.55)
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + length)
+  source.connect(gain).connect(out)
+  const room = Math.max(0, buffer.duration - length * rate)
+  source.start(at, Math.random() * room)
+  source.stop(at + length + 0.02)
 }
 
 /** 草や葉がそよぐ「さわさわ」。高い音のノイズを、細かく途切れさせながら1秒ほど鳴らす */
