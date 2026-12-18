@@ -152,7 +152,8 @@ export function createSound(muted: boolean): PondSound {
   const prefetch = window.setTimeout(() => {
     if (audio || typeof OfflineAudioContext !== 'function') return
     try {
-      const decoder = new OfflineAudioContext(1, 1, 22050)
+      // 読み解いた音は、この速さ（サンプリング周波数）に変えられる。低くすると高い音が消えるので、録音と同じ 44.1kHz にする
+      const decoder = new OfflineAudioContext(1, 1, 44100)
       for (const name of SHORT_CLIPS) load(name, decoder)
     } catch {
       // 読み解けないブラウザでは、タップのあとに読む
@@ -291,16 +292,16 @@ export function createSound(muted: boolean): PondSound {
       // スマホのスピーカーは低い音がほとんど出ないので、低すぎない高さまで残す
       // 外の空気の録音（約 -51〜-56dB）があれば、そよ風の下地はそちらにして、合成の風は強い風のときだけ足す
       const air = loopOf('air')
-      if (air) air.gain.setTargetAtTime(0.065 * breeze + wind * 0.04, now, 0.5)
+      if (air) air.gain.setTargetAtTime(0.04 * breeze + wind * 0.025, now, 0.5)
       beds.breeze.gain.setTargetAtTime((air ? 0 : 0.015 * breeze) + wind * 0.025, now, 0.5)
       beds.breezeFilter.frequency.setTargetAtTime(480 + breeze * 260 + wind * 500, now, 0.5)
       // 雨は録音（本降りで約 -32dB、近い雨粒の山で約 -14dB）。読みこむまでは合成の音
       const rainLoop = loopOf('rain')
-      if (rainLoop) rainLoop.gain.setTargetAtTime(rain * 0.35, now, 0.5)
+      if (rainLoop) rainLoop.gain.setTargetAtTime(rain * 0.4, now, 0.5)
       beds.rain.gain.setTargetAtTime(rainLoop ? 0 : rain * 0.1, now, 0.5)
       // 夕方から夜は、遠くでカエルが鳴く（夜で約 -47dB）。雨のあいだは少し静かに
       const frogs = loopOf('frogs')
-      if (frogs) frogs.gain.setTargetAtTime(night * 0.08 * (1 - rain * 0.5), now, 2)
+      if (frogs) frogs.gain.setTargetAtTime(night * 0.06 * (1 - rain * 0.5), now, 2)
 
       // ときどき、水の中から泡が上がってくる「ぽこっ」
       if (now >= nextBubble) {
