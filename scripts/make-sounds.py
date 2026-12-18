@@ -34,6 +34,7 @@ import numpy as np
 
 RATE = 44100
 SEED = 20261217
+# 音ごとに乱数を分ける。1つの音の作り方を変えても、ほかの音の並べ方が変わらないように（main で音ごとに作り直す）
 random = np.random.default_rng(SEED)
 
 # 音は (サンプル数, チャンネル数) の配列で扱う。モノラルはチャンネル数 1
@@ -236,15 +237,33 @@ def make_bubbles(src: Path, out: Path) -> None:
     save(sprite(grains[:14], BUBBLE_SLOT), out / 'bubbles.mp3', SHORT_QUALITY)
 
 
+# 使わない音の始まり（秒）。この録音には、ボールが硬いものに当たった「コン」「ゴコン」も入っていて、エサが水に落ちる音に
+# 聞こえない（ユーザー）。見分け方：水の「ぽちゃ」は当たった直後に音の高さが上がる（泡が縮む）か、短いしぶき。
+# 「コン」は 300〜450Hz あたりの澄んだ音が、高さを変えずに（または下がりながら）鳴り続ける。
+# 2.54・17.55・20.45 は低い澄んだ音、12.66・16.05 は高さが下がる・変わらない澄んだ音、9.59 は小さな「ピッ」
+DROP_SKIP = (2.54, 9.59, 12.66, 16.05, 17.55, 20.45)
+
+
 def make_drops(src: Path, out: Path) -> None:
     x = band(load(src / 'through-ball-on-the-water-hq.wav', False), 200, 16000)
     grains = []
-    for at in events(x, 12, -45, 0.2):
-        grain = x[max(0, at - int(RATE * 0.01)) : at + int(RATE * 0.45)]
+    found = events(x, 12, -45, 0.2)
+    for index, at in enumerate(found):
+        if any(abs(at / RATE - skip) < 0.05 for skip in DROP_SKIP):
+            continue
+        # 次の音が来る手前で切る（2つの音が続けて入ると「ぽちゃ…ゴコン」のように聞こえる）
+        until = found[index + 1] - int(RATE * 0.02) if index + 1 < len(found) else len(x)
+        # 小さな音のすぐあとに本当の「ぽちゃ」が来ることがある。いちばん大きいところの少し手前から切り出す
+        # （始まりから切ると、タップしてから 0.1〜0.3秒遅れて鳴ってしまう）
+        head = x[at : min(until, at + int(RATE * 0.35)), 0]
+        at += max(0, int(np.argmax(np.abs(head))) - int(RATE * 0.015))
+        grain = x[max(0, at - int(RATE * 0.005)) : min(until, at + int(RATE * 0.45))]
+        if len(grain) < RATE * 0.12:
+            continue
         # 小さすぎる音（しずくのはね返り）は入れない
         if 20 * np.log10(np.abs(grain).max() + 1e-9) < -42:
             continue
-        grains.append(peak_to(fade(grain, 0.004, 0.2), -3))
+        grains.append(peak_to(fade(grain, 0.004, min(0.2, len(grain) / RATE / 3)), -3))
     random.shuffle(grains)
     save(sprite(grains, DROP_SLOT), out / 'drops.mp3', SHORT_QUALITY)
 
@@ -296,7 +315,9 @@ def main(source: str, target: str) -> None:
     src = Path(source)
     out = Path(target)
     out.mkdir(parents=True, exist_ok=True)
-    for make in [make_swim, make_bubbles, make_drops, make_splash, make_laps, make_air, make_frogs, make_rain]:
+    global random
+    for index, make in enumerate([make_swim, make_bubbles, make_drops, make_splash, make_laps, make_air, make_frogs, make_rain]):
+        random = np.random.default_rng([SEED, index])
         make(src, out)
 
 
